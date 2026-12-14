@@ -48,9 +48,17 @@ test('saved settings from before get the fixed / hidden / note marks once', () =
   const old = { schema: 3, menu: { starters: [{ name: "פוקאצ'ה", desc: 'לחם' }], pizzas: [], desserts: [
     { name: 'קלצונה נוטלה', desc: '' }, { name: 'פיצה שחיתות', desc: '' }, { name: 'מלבי', desc: '' }] } };
   const s = withDefaults(old);
-  assert.equal(s.menu.starters[0].fixed, true);
+  assert.equal(s.menu.starters.find((x) => x.name === "פוקאצ'ה").fixed, true);
   assert.deepEqual(s.menu.desserts.map((x) => [x.fixed, x.hidden, x.note]), [[true, undefined, undefined], [undefined, true, undefined], [undefined, undefined, 'בתוספת 10 ₪ לאדם']]);
-  assert.equal(s.schema, 4);
+  assert.equal(s.schema, 5);
+});
+
+test('saved settings get the Caesar salad once, before the fixed focaccia', () => {
+  const old = { schema: 4, menu: { starters: [{ name: 'א' }, { name: 'פוקאצ׳ה', fixed: true }], pizzas: [], desserts: [] } };
+  const s = withDefaults(old);
+  assert.deepEqual(s.menu.starters.map((x) => x.name), ['א', 'סלט קיסר', 'פוקאצ׳ה']);
+  assert.equal(s.menu.starters[1].desc, 'חסה, קרוטונים, פרמז׳ן ורוטב קיסר');
+  assert.equal(withDefaults(s).menu.starters.length, 3);
 });
 
 test('an order cannot be saved until all required dishes are chosen', () => {
