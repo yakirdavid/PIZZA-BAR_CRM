@@ -9,7 +9,7 @@ export const STATUSES = [
 ];
 
 export const DEFAULT_SETTINGS = {
-  schema: 4,
+  schema: 5,
   numbering: { start: 1001 },
   business: {
     name: 'PIZZA-BAR בטאבון',
@@ -152,6 +152,7 @@ export const DEFAULT_SETTINGS = {
       { name: 'קולורבי צלוי בטאבון על יוגורט טחינה', desc: 'שמן שומשום, סילאן, נענע, פלפל חריף ובלסמי מצומצם' },
       { name: 'סלט עלים קראנץ׳ ופטה', desc: 'ויניגרט הדרים, קראנץ׳ בטטה וגבינת פטה מגורדת' },
       { name: 'סלט פנצנלה', desc: 'עגבניות שרי, מוצרלה פרסקה, בזיליקום, קרעי פוקאצ׳ה, שמן זית, חומץ בלסמי ופסטו' },
+      { name: 'סלט קיסר', desc: 'חסה, קרוטונים, פרמז׳ן ורוטב קיסר' },
       { name: 'אנטיפסטי', desc: 'בטטה, גמבה, גזר, כרוב, שום ובצל בתיבול שמן זית ומלח גס' },
       { name: 'פוקאצ׳ה', desc: 'לחם איטלקי בטאבון, שום קונפי, שמן זית ומלח גס', fixed: true },
     ],
@@ -215,6 +216,18 @@ export function withDefaults(saved) {
       ),
     };
     out.schema = 4;
+  }
+  if (out.schema < 5) {
+    // גרסה 5: סלט קיסר במנות הראשונות (לפני הפוקאצ׳ה, אם עוד לא קיים)
+    const norm = (n) => String(n || '').replace(/[׳'’`]/g, "'").trim();
+    const starters = [...(out.menu.starters || [])];
+    if (!starters.some((x) => norm(x.name) === norm('סלט קיסר'))) {
+      const caesar = { name: 'סלט קיסר', desc: 'חסה, קרוטונים, פרמז׳ן ורוטב קיסר' };
+      const at = starters.findIndex((x) => x.fixed);
+      starters.splice(at < 0 ? starters.length : at, 0, caesar);
+    }
+    out.menu = { ...out.menu, starters };
+    out.schema = 5;
   }
   return out;
 }
