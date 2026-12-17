@@ -399,6 +399,77 @@ export function buildOrderBlocks(q, images, order, menu = {}) {
   return blocks;
 }
 
+function depositHeading(q) {
+  const t = eventTypeLabel(q);
+  return /^(אירוע|מסיב)/.test(t) ? `אישור קבלת מקדמה ל${t}` : `אישור קבלת מקדמה לאירוע ${t}`;
+}
+
+// מסמך "אישור קבלת מקדמה": כמה התקבל, מתי ובאיזה אמצעי, היתרה, פרטי האירוע ותנאי הביטול.
+// dep – {amount, date, method, note} כפי שנרשם בשינוי הסטטוס ל"התקבלה מקדמה"
+export function buildDepositBlocks(q, images, dep) {
+  const s = q.brand;
+  const paid = Math.max(0, Math.round(Number(dep?.amount) || 0));
+  // החישוב עם המקדמה ששולמה בפועל – כך היתרה ודמי הביטול בתנאים תואמים לסכום שהתקבל
+  const c = calcQuote({ ...q, overrides: { ...(q.overrides || {}), deposit: paid } });
+  const pkg = q.pkg || {};
+  const totalMinutes = Number(pkg.hours || 0) * 60 + Number(q.extensionMinutes || 0);
+  const guests = guestsText(q);
+  const blocks = [];
+  const add = (html, opts = {}) => blocks.push({ html, ...opts });
+  const line = (label, value, cls = '') => `<div class="q-line ${cls}"><span>${label}</span><b>${value}</b></div>`;
+  const paidWhen = [dep?.date ? formatDate(dep.date) : '', dep?.method || ''].filter(Boolean).join(' · ');
+
+  add(headerHtml(s, images, depositHeading(q), formatDate(dep?.date || ''), `הצעה מס׳ ${q.number ?? ''}`));
+  if (s.business.depositIntro) add(`<p class="q-intro">${esc(s.business.depositIntro)}</p>`);
+
+  add(`
+    <section class="q-price">
+      <div class="q-price-head"><h2>אישור קבלת מקדמה</h2><span>${esc([eventTypeLabel(q), eventDateShort(q)].filter(Boolean).join(' · '))}</span></div>
+      <div class="q-price-body">
+        <div class="q-price-hero">
+          <div>
+            <div class="q-price-hero-label">התקבלה מקדמה בסך</div>
+            ${paidWhen ? `<div class="q-muted">${esc(paidWhen)}</div>` : ''}
+          </div>
+          <div class="q-price-big">${formatILS(paid)}</div>
+        </div>
+        ${line('התקבל מאת', esc(q.customer?.name || ''))}
+        ${dep?.date ? line('תאריך קבלה', esc(formatDate(dep.date))) : ''}
+        ${dep?.method ? line('אמצעי תשלום', esc(dep.method)) : ''}
+        ${dep?.note ? line('אסמכתא / הערה', esc(dep.note)) : ''}
+        ${pkg.name ? line('מסלול', esc(`${pkg.name} · ${formatDuration(totalMinutes)} הגשה ללא הגבלה`)) : ''}
+        ${line('סה״כ ההזמנה', formatILS(c.total), 'total')}
+        <div class="q-pay">
+          ${line('מקדמה ששולמה', formatILS(c.deposit))}
+          ${line('יתרה לתשלום', formatILS(c.balance))}
+        </div>
+        ${s.business.depositBalanceNote ? `<div class="q-muted q-note">${esc(fillTerms(s.business.depositBalanceNote, c))}</div>` : ''}
+      </div>
+    </section>`);
+
+  if (s.business.depositMenuNote)
+    add(`<div class="q-next"><h3>🍕 מה הלאה?</h3><p>${esc(fillTerms(s.business.depositMenuNote, c))}</p></div>`);
+
+  add(detailsHtml(q, s, totalMinutes, guests));
+
+  const cancelTerms = (q.terms || []).filter((t) => /ביטול/.test(t));
+  if (cancelTerms.length) {
+    add(`<h2 class="q-h2 q-terms-title">תנאי ביטול</h2>`, { keepWithNext: true });
+    for (const t of cancelTerms) add(`<div class="q-term">• ${esc(fillTerms(t, c))}</div>`, { tight: true });
+  }
+  if (s.business.depositDisclaimer) add(`<p class="q-muted q-disclaimer">${esc(s.business.depositDisclaimer)}</p>`);
+
+  add(`
+    <footer class="q-foot">
+      <div>
+        <div>${esc(s.business.closing)}</div>
+        ${s.business.contact ? `<div class="q-muted">${esc(s.business.contact)}</div>` : ''}
+      </div>
+      <div class="q-bless">${esc(s.business.blessing)}</div>
+    </footer>`);
+  return blocks;
+}
+
 function pageShell(inner, idx, total) {
   return `<div class="q-page"><div class="q-topbar"></div><div class="q-content">${inner}</div>${
     total > 1 ? `<div class="q-pagenum">עמוד ${idx + 1} מתוך ${total}</div>` : ''

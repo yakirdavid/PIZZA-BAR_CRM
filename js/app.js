@@ -1,12 +1,12 @@
 import { createStore, isCloud } from './store.js';
 import { parseRequest } from './parse-request.js';
-import { DEFAULT_SETTINGS, STATUSES, clone, withDefaults } from './defaults.js';
+import { DEFAULT_SETTINGS, STATUSES, APPROVED_STATUSES, isApproved, clone, withDefaults } from './defaults.js';
 import { calcQuote, formatILS, formatGuests, formatDuration, fillTerms, pricingModeOf } from './pricing.js';
 import {
   ORDER_STATUSES, newOrder, orderRequirements, orderProblems, formSnapshot, orderFromSubmission,
   parseMenuLine, menuLine, visibleItems, chosen, ensureFixed, OTHER_PREFIX, isOther,
 } from './order.js';
-import { esc, eventTypeLabel, guestsText, renderPages, buildOrderBlocks, pagesToPdfBlob, renderStageCanvases, saveBlob, addMinutes, HEB_MONTHS, eventDateKey, eventDateShort } from './quote-render.js';
+import { esc, eventTypeLabel, guestsText, renderPages, buildOrderBlocks, buildDepositBlocks, pagesToPdfBlob, renderStageCanvases, saveBlob, addMinutes, HEB_MONTHS, eventDateKey, eventDateShort } from './quote-render.js';
 import { renderLanding } from './landing-stats.js';
 import { eventProfit, shoppingList, PER_OPTIONS } from './expenses.js';
 
@@ -189,7 +189,7 @@ async function route() {
       const q = state.quotes.find((x) => x.id === id);
       if (!q) return notFound();
       if (orderOf(q)) return go(`#/order/${orderOf(q).id}`);
-      if (q.status !== 'approved') {
+      if (!isApproved(q)) {
         toast('אפשר ליצור הזמנה רק מהצעה מאושרת', 'error');
         return go(`#/view/${q.id}`);
       }
@@ -341,7 +341,7 @@ function renderList() {
   const s = state.settings;
   const counts = Object.fromEntries(STATUSES.map((st) => [st.id, 0]));
   state.quotes.forEach((q) => (counts[q.status] = (counts[q.status] || 0) + 1));
-  const upcomingApproved = state.quotes.filter((q) => q.status === 'approved' && eventDateKey(q) >= today().slice(0, 8));
+  const upcomingApproved = state.quotes.filter((q) => isApproved(q) && eventDateKey(q) >= today().slice(0, 8));
 
   $('#main').innerHTML = `
     <div class="page-head">
@@ -450,18 +450,151 @@ async function persist(q) {
 
 // מעבר לסטטוס "בוטלה" מחייב סיבת ביטול. מחזיר false אם השינוי לא נשמר.
 async function setStatus(q, status) {
-  if (status !== 'approved' && q.status === 'approved' && orderOf(q) && !confirmOrderStatus(q)) return false;
+  if (!APPROVED_STATUSES.includes(status) && isApproved(q) && orderOf(q) && !confirmOrderStatus(q)) return false;
   let reason = q.cancelReason;
   if (status === 'cancelled') {
     reason = await askCancelReason(q);
     if (reason == null) return false;
+  }
+  let dep = null;
+  if (status === 'deposit' && q.status !== 'deposit') {
+    dep = await askDepositDetails(q);
+    if (!dep) return false;
+    q.depositPaid = dep;
   }
   q.status = status;
   if (status === 'cancelled') q.cancelReason = reason;
   else delete q.cancelReason;
   await persist(q);
   toast(`הסטטוס עודכן: ${statusLabel(status)}`);
+  if (dep) openDepositDialog(q); // מיד אחרי רישום המקדמה – הפקה ושליחה של האישור
   return true;
+}
+
+// חלון רישום מקדמה: סכום, תאריך ואמצעי תשלום. מחזיר את הפרטים, או null אם נסגר בלי לשמור.
+function askDepositDetails(q) {
+  const c = calcQuote(q);
+  const d = q.depositPaid || {};
+  const methods = state.settings.paymentMethods?.length ? state.settings.paymentMethods : ['אחר'];
+  return new Promise((resolve) => {
+    const back = document.createElement('div');
+    back.className = 'modal-back';
+    back.innerHTML = `
+      <div class="modal card" role="dialog" aria-label="קבלת מקדמה">
+        <div class="modal-head"><h2>🧾 קבלת מקדמה – הצעה ${esc(q.number || '')}</h2><button class="icon" data-x title="סגירה">✕</button></div>
+        <p class="hint">סה״כ ההצעה ${formatILS(c.total)} · המקדמה לפי ההצעה ${formatILS(c.deposit)}</p>
+        <div class="grid">
+          <label class="field"><span>סכום שהתקבל (₪) *</span><input type="number" id="dep-amount" min="1" inputmode="decimal" value="${esc(d.amount ?? c.deposit)}"></label>
+          <label class="field"><span>תאריך קבלה *</span><input type="date" id="dep-date" value="${esc(d.date || today())}"></label>
+          <label class="field"><span>אמצעי תשלום</span><select id="dep-method">${methods
+            .map((m) => `<option ${m === d.method ? 'selected' : ''}>${esc(m)}</option>`)
+            .join('')}</select></label>
+          <label class="field"><span>אסמכתא / הערה (רשות)</span><input id="dep-note" value="${esc(d.note || '')}" placeholder="למשל: מספר אסמכתא בהעברה"></label>
+        </div>
+        <div class="wa-actions">
+          <button class="btn primary" id="dep-ok">שמירה והפקת אישור מקדמה</button>
+          <button class="btn ghost" data-x>חזרה בלי לשנות</button>
+        </div>
+      </div>`;
+    document.body.append(back);
+    const done = (v) => {
+      back.remove();
+      resolve(v);
+    };
+    back.addEventListener('click', (e) => {
+      if (e.target === back || e.target.closest('[data-x]')) done(null);
+    });
+    $('#dep-ok', back).addEventListener('click', () => {
+      const amount = Number($('#dep-amount', back).value);
+      const date = $('#dep-date', back).value;
+      if (!(amount > 0)) return toast('יש להזין את סכום המקדמה שהתקבל', 'error');
+      if (amount > c.total) return toast(`הסכום גבוה מסה״כ ההצעה (${formatILS(c.total)})`, 'error');
+      if (!date) return toast('יש להזין את תאריך קבלת המקדמה', 'error');
+      done({ amount: Math.round(amount), date, method: $('#dep-method', back).value, note: $('#dep-note', back).value.trim(), at: new Date().toISOString() });
+    });
+    $('#dep-amount', back).focus();
+  });
+}
+
+// ---------- אישור קבלת מקדמה ----------
+const depositPdfName = (q) => `אישור מקדמה ${q.number} - ${(q.customer?.name || '').replace(/[\\/:*?"<>|]/g, '')}.pdf`;
+
+async function prepareDepositStage(q, stage = $('#doc-stage')) {
+  const doc = withLiveBrand(q);
+  const imgs = await resolveImages(doc.brand?.images);
+  return renderPages(stage, doc, imgs, buildDepositBlocks(doc, imgs, q.depositPaid));
+}
+
+async function generateDepositPdf(q, { upload = false } = {}) {
+  await prepareDepositStage(q);
+  const name = depositPdfName(q);
+  const blob = await pagesToPdfBlob($('#doc-stage'), name.replace(/\.pdf$/, ''));
+  let url = null;
+  let uploadError = null;
+  if (upload) {
+    try {
+      url = await state.store.uploadPdf(blob, `${q.number}-deposit`);
+    } catch (err) {
+      uploadError = err;
+    }
+  }
+  return { blob, name, url, uploadError, doc: q };
+}
+
+function depositMessage(q, link) {
+  const c = calcQuote({ ...q, overrides: { ...(q.overrides || {}), deposit: q.depositPaid?.amount } });
+  return (state.settings.whatsapp?.depositMessage || '')
+    .replaceAll('{שם_לקוח}', q.customer?.name || '')
+    .replaceAll('{סוג_אירוע}', eventTypeLabel(q))
+    .replaceAll('{תאריך_אירוע}', eventDateShort(q) || '')
+    .replaceAll('{מספר_הצעה}', String(q.number ?? ''))
+    .replaceAll('{מקדמה}', formatILS(c.deposit))
+    .replaceAll('{יתרה}', formatILS(c.balance))
+    .replaceAll('{קישור}', link || '')
+    .replace(/[ \t]*\(\s*\)/g, '')
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function openDepositDialog(q) {
+  if (!q.depositPaid) return toast('עדיין לא נרשמה מקדמה בהצעה הזו', 'error');
+  return openWaDialog({
+    title: `🧾 אישור קבלת מקדמה – הצעה ${q.number}`,
+    customer: q.customer,
+    makePdf: () => generateDepositPdf(q, { upload: true }),
+    message: (r) => depositMessage(q, r.url),
+    onReady: async (r) => {
+      if (!r.url) return;
+      q.depositPaid = { ...q.depositPaid, url: r.url };
+      await persist(q);
+      renderDepositBox(q);
+    },
+  });
+}
+
+function depositBoxHtml(q) {
+  const d = q.depositPaid;
+  if (!d) return '';
+  return `<div class="deposit-box">
+    <h3>🧾 מקדמה שהתקבלה</h3>
+    <div class="sum-row"><span>סכום</span><b>${formatILS(d.amount)}</b></div>
+    <div class="sum-row"><span>תאריך</span><b>${esc(d.date ? d.date.split('-').reverse().join('.') : '')}</b></div>
+    ${d.method ? `<div class="sum-row"><span>אמצעי תשלום</span><b>${esc(d.method)}</b></div>` : ''}
+    ${d.note ? `<div class="sum-row"><span>אסמכתא</span><b>${esc(d.note)}</b></div>` : ''}
+    <div class="deposit-actions">
+      <button class="btn small" data-dep="send">🧾 אישור מקדמה</button>
+      <button class="btn small ghost" data-dep="edit">✎ עריכת פרטים</button>
+      ${d.url ? `<a class="btn small ghost" href="${esc(d.url)}" target="_blank" rel="noopener" title="הקישור שנשלח">🔗</a>` : ''}
+    </div>
+  </div>`;
+}
+
+function renderDepositBox(q) {
+  const box = $('#deposit-box');
+  if (box) box.innerHTML = depositBoxHtml(q);
+  const tabs = $('#doc-tabs');
+  if (tabs) tabs.hidden = !q.depositPaid;
 }
 
 // חלון חובה להזנת סיבת ביטול. מחזיר את הסיבה, או null אם המשתמש סגר בלי לשמור.
@@ -1160,7 +1293,14 @@ function renderEditor(q) {
       return;
     }
     const saved = state.quotes.find((x) => x.id === q.id);
-    if (saved?.status === 'approved' && q.status !== 'approved' && orderOf(q) && !confirmOrderStatus(q)) return;
+    if (isApproved(saved) && !isApproved(q) && orderOf(q) && !confirmOrderStatus(q)) return;
+    let newDeposit = false;
+    if (q.status === 'deposit' && saved?.status !== 'deposit') {
+      const dep = await askDepositDetails(q);
+      if (!dep) return;
+      q.depositPaid = dep;
+      newDeposit = true;
+    }
     if (q.status === 'cancelled') q.cancelReason = q.cancelReason.trim();
     else delete q.cancelReason;
     busy(true, 'שומר...');
@@ -1170,6 +1310,7 @@ function renderEditor(q) {
       await persist(q);
       state.dirty = false;
       toast(`הצעה ${q.number} נשמרה`);
+      if (newDeposit) state.pendingDepositDialog = q.id;
       if (thenView) go(`#/view/${q.id}`);
       else if (!location.hash.startsWith('#/edit/' + q.id)) {
         lastHash = `#/edit/${q.id}`;
@@ -1291,12 +1432,19 @@ async function renderView(q) {
         <button class="btn ghost" id="v-pdf">⬇ הורדת PDF</button>
         <button class="btn primary wa-main" id="v-wa">💬 שליחה בוואטסאפ</button>
         <span id="v-order">${orderLink(q)}${formButtons(q)}</span>
+        <button class="btn deposit-btn" id="v-dep" ${q.depositPaid ? '' : 'hidden'}>🧾 אישור מקדמה</button>
         <a class="btn ghost" href="#/finance/${q.id}" title="תחזית הוצאות ורווח מהאירוע">💰 רווח</a>
         <button class="btn ghost danger" id="v-del">🗑</button>
       </div>
     </div>
     <div class="view-layout">
-      <div class="preview-wrap card"><div class="preview" id="preview"><div class="loading">טוען תצוגה...</div></div></div>
+      <div class="preview-col">
+        <div class="doc-tabs" id="doc-tabs" ${q.depositPaid ? '' : 'hidden'}>
+          <button class="on" data-doc="quote">📄 הצעת המחיר</button>
+          <button data-doc="deposit">🧾 אישור קבלת מקדמה</button>
+        </div>
+        <div class="preview-wrap card"><div class="preview" id="preview"><div class="loading">טוען תצוגה...</div></div></div>
+      </div>
       <aside class="card side">
         <h3>פרטים פנימיים</h3>
         <div class="sum-row"><span>סה״כ</span><b>${formatILS(c.total)}</b></div>
@@ -1306,28 +1454,64 @@ async function renderView(q) {
         <div class="sum-row muted"><span>🔒 רווח משוער</span><b>${formatILS(c.internal.profit)}</b></div>
         <div class="internal-notes" id="v-cancel-reason" ${q.status === 'cancelled' ? '' : 'hidden'}><b>סיבת ביטול:</b><br><span>${esc(q.cancelReason || '')}</span></div>
         ${q.internalNotes ? `<div class="internal-notes"><b>הערות פנימיות:</b><br>${esc(q.internalNotes).replace(/\n/g, '<br>')}</div>` : ''}
+        <div id="deposit-box">${depositBoxHtml(q)}</div>
         <div id="copies-box">${copiesHtml(q)}</div>
       </aside>
     </div>`;
 
-  const pages = await prepareStage(q);
   const preview = $('#preview');
-  preview.innerHTML = '';
-  $$('#doc-stage .q-page').forEach((p) => preview.append(p.cloneNode(true)));
-  renderPdfPreview(q, preview);
+  // איזה מסמך מוצג בתצוגה המקדימה (ומודפס בכפתור ההדפסה): הצעת המחיר או אישור המקדמה
+  let shownDoc = 'quote';
+  const prepareShown = (stage) => (shownDoc === 'deposit' ? prepareDepositStage(q, stage) : prepareStage(q, { stage }));
+  const showDoc = async () => {
+    const n = await prepareShown($('#doc-stage'));
+    preview.classList.remove('pdf-ready');
+    preview.innerHTML = '';
+    $$('#doc-stage .q-page').forEach((p) => preview.append(p.cloneNode(true)));
+    renderPdfPreview(q, preview, prepareShown);
+    preview.dataset.pages = n;
+  };
+  await showDoc();
+  $('#doc-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-doc]');
+    if (!b || b.dataset.doc === shownDoc) return;
+    shownDoc = b.dataset.doc;
+    $$('#doc-tabs button').forEach((x) => x.classList.toggle('on', x === b));
+    showDoc();
+  });
+  const depositAction = async (act) => {
+    if (act === 'send') return openDepositDialog(q);
+    const dep = await askDepositDetails(q);
+    if (!dep) return;
+    q.depositPaid = { ...dep, url: undefined };
+    await persist(q);
+    toast('פרטי המקדמה עודכנו');
+    renderDepositBox(q);
+    if (shownDoc === 'deposit') showDoc();
+  };
+  $('#v-dep').addEventListener('click', () => depositAction('send'));
+  $('#deposit-box').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-dep]');
+    if (b) depositAction(b.dataset.dep);
+  });
+  if (state.pendingDepositDialog === q.id) {
+    state.pendingDepositDialog = null;
+    openDepositDialog(q);
+  }
   const fit = () => {
     const w = $('.preview-wrap')?.clientWidth;
     if (w) preview.style.zoom = Math.min(1, (w - 24) / 794);
   };
   fit();
   window.onresize = fit;
-  preview.dataset.pages = pages;
 
   $('#v-status').addEventListener('change', async (e) => {
     await setStatus(q, e.target.value);
     e.target.value = q.status;
     e.target.className = `status-select badge ${q.status}`;
     $('#v-order').innerHTML = orderLink(q) + formButtons(q);
+    $('#v-dep').hidden = !q.depositPaid;
+    renderDepositBox(q);
     const cr = $('#v-cancel-reason');
     if (cr) {
       cr.hidden = q.status !== 'cancelled';
@@ -1338,7 +1522,7 @@ async function renderView(q) {
   $('#v-dup').addEventListener('click', () => duplicateQuote(q));
   $('#v-del').addEventListener('click', () => deleteQuote(q));
   $('#v-print').addEventListener('click', async () => {
-    await prepareStage(q);
+    await prepareShown($('#doc-stage'));
     window.print();
   });
   $('#v-pdf').addEventListener('click', async () => {
@@ -1389,7 +1573,7 @@ const orderStatusSelect = (o, id, attrs = '') =>
 function orderLink(q, icon = false) {
   const o = orderOf(q);
   if (o) return icon ? `<a class="icon" href="#/order/${o.id}" title="להזמנה">📦</a>` : `<a class="btn ghost" href="#/order/${o.id}">📦 להזמנה ${esc(o.number)}</a>`;
-  if (q.status !== 'approved') return '';
+  if (!isApproved(q)) return '';
   return icon
     ? `<a class="icon" href="#/order-new/${q.id}" title="יצירת הזמנה">➕</a>`
     : `<a class="btn order-btn" href="#/order-new/${q.id}">📦 יצירת הזמנה</a>`;
@@ -1527,7 +1711,7 @@ function renderOrders() {
   state.orders.forEach((o) => (counts[o.status] = (counts[o.status] || 0) + 1));
   // הצעות מאושרות שעוד אין להן הזמנה
   const waiting = sortQuotes(
-    state.quotes.filter((q) => q.status === 'approved' && !orderOf(q)),
+    state.quotes.filter((q) => isApproved(q) && !orderOf(q)),
     'event'
   );
 
@@ -1787,7 +1971,7 @@ function renderOrderEditor(o, q) {
         return go(`#/order/${orderOf(q).id}`);
       }
       const live = state.quotes.find((x) => x.id === q.id);
-      if (live?.status !== 'approved') return toast('ההצעה כבר לא מאושרת – אי אפשר ליצור ממנה הזמנה', 'error');
+      if (!isApproved(live)) return toast('ההצעה כבר לא מאושרת – אי אפשר ליצור ממנה הזמנה', 'error');
     }
     busy(true, 'שומר...');
     try {
@@ -1917,7 +2101,7 @@ function whenPill(q) {
 
 // כפתורי הטופס בהצעה מאושרת שעוד אין לה הזמנה
 function formButtons(q, small = false) {
-  if (q.status !== 'approved' || orderOf(q) || !state.store.formsSupported) return '';
+  if (!isApproved(q) || orderOf(q) || !state.store.formsSupported) return '';
   const st = formState(q);
   const cls = small ? 'btn small' : 'btn';
   return (
@@ -1945,7 +2129,7 @@ async function cancelForm(q) {
 
 // אייקון ברשימת ההצעות: שליחת טופס מנות, או טעינת הבחירה כשהלקוח כבר מילא
 function formIcon(q) {
-  if (q.status !== 'approved' || orderOf(q) || !state.store.formsSupported) return '';
+  if (!isApproved(q) || orderOf(q) || !state.store.formsSupported) return '';
   return formState(q) === 'submitted'
     ? '<button class="icon form-ready" data-act="load-form" title="הלקוח בחר מנות – טעינה להזמנה">📥</button>'
     : `<button class="icon" data-act="send-form" title="${formState(q) === 'none' ? 'שליחת טופס מנות ללקוח' : 'הטופס נשלח – שליחה שוב'}">📝</button>`;
@@ -2063,7 +2247,7 @@ const monthLabel = (k) => (k ? `${HEB_MONTHS[Number(k.slice(5, 7)) - 1]} ${k.sli
 
 function renderFinance() {
   const f = state.financeFilter;
-  const events = sortQuotes(state.quotes.filter((q) => q.status === 'approved'), 'event');
+  const events = sortQuotes(state.quotes.filter((q) => isApproved(q)), 'event');
   const months = [...new Set(events.map(monthKey).filter(Boolean))].sort();
   const now = today();
   const pick = events.filter((q) => {
@@ -2376,7 +2560,7 @@ function renderCustomers() {
       ? `<table class="quotes"><thead><tr><th>שם</th><th>טלפון</th><th>אימייל</th><th>הצעות</th><th>אירוע אחרון</th><th>מאושר</th><th></th></tr></thead><tbody>
         ${rows
           .map((e) => {
-            const approved = e.quotes.filter((q) => q.status === 'approved').reduce((a, q) => a + calcQuote(q).total, 0);
+            const approved = e.quotes.filter((q) => isApproved(q)).reduce((a, q) => a + calcQuote(q).total, 0);
             return `<tr>
               <td data-l="שם"><b>${esc(e.name)}</b></td>
               <td data-l="טלפון"><a href="tel:${esc(normPhone(e.phone))}" dir="ltr">${esc(e.phone)}</a></td>
@@ -2654,7 +2838,19 @@ async function renderSettings() {
         '💬 הודעת וואטסאפ',
         `${field('נוסח ההודעה ללקוח', 'whatsapp.message', s, { type: 'textarea', rows: 6, hint: 'משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הצעה} {סכום} {קישור}' })}
         ${field('נוסח ההודעה עם טופס בחירת המנות', 'whatsapp.formMessage', s, { type: 'textarea', rows: 6, hint: 'משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הצעה} {קישור}' })}
-        ${field('נוסח ההודעה לשליחת הזמנה', 'whatsapp.orderMessage', s, { type: 'textarea', rows: 6, hint: 'משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הזמנה} {סכום} {קישור}' })}`
+        ${field('נוסח ההודעה לשליחת הזמנה', 'whatsapp.orderMessage', s, { type: 'textarea', rows: 6, hint: 'משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הזמנה} {סכום} {קישור}' })}
+        ${field('נוסח ההודעה לשליחת אישור מקדמה', 'whatsapp.depositMessage', s, { type: 'textarea', rows: 6, hint: 'משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הצעה} {מקדמה} {יתרה} {קישור}' })}`
+      ),
+      sec(
+        '🧾 אישור קבלת מקדמה',
+        `<p class="hint">המסמך מופק כשמשנים סטטוס של הצעה ל"התקבלה מקדמה".</p>
+        <div class="grid">
+          ${field('פתיח', 'business.depositIntro', s, { type: 'textarea', rows: 2, cls: 'span2' })}
+          ${field('משפט "מה הלאה?"', 'business.depositMenuNote', s, { type: 'textarea', rows: 2, cls: 'span2' })}
+          ${field('הערה על היתרה', 'business.depositBalanceNote', s, { cls: 'span2', hint: 'אפשר להשתמש ב-{יתרה}' })}
+          ${field('הערה בתחתית המסמך', 'business.depositDisclaimer', s, { cls: 'span2' })}
+          <label class="field span2"><span>אמצעי תשלום (מופרדים בפסיק)</span><input data-payment-methods value="${esc((s.paymentMethods || []).join(', '))}"></label>
+        </div>`
       ),
       sec(
         '🔔 התראה בוואטסאפ כשלקוח ממלא טופס מנות',
@@ -2719,6 +2915,10 @@ async function renderSettings() {
     }
     if (e.target.dataset.partners !== undefined) {
       s.expenses.partners = e.target.value.split(',').map((x) => x.trim()).filter(Boolean);
+      markDirty();
+    }
+    if (e.target.dataset.paymentMethods !== undefined) {
+      s.paymentMethods = e.target.value.split(',').map((x) => x.trim()).filter(Boolean);
       markDirty();
     }
     if (e.target.dataset.eventTypes !== undefined) {

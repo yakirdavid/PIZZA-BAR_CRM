@@ -37,7 +37,9 @@ h3 { font-size: 15px; margin: 16px 0 8px; color: var(--green); }
 .brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font-weight: 800; letter-spacing: .5px; }
 .brand img { width: 40px; height: 40px; background: #fff; border-radius: 50%; padding: 2px; }
 .brand small { display: block; font-weight: 400; font-size: 11px; opacity: .8; letter-spacing: 0; }
-.nav { display: flex; gap: 4px; flex: 1; }
+.nav { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.nav::-webkit-scrollbar { display: none; }
+.nav a { white-space: nowrap; }
 .nav a { text-decoration: none; padding: 8px 14px; border-radius: 8px; opacity: .85; }
 .nav a.active, .nav a:hover { background: rgba(255,255,255,.14); opacity: 1; }
 .topnav .btn.ghost { color: #fff; border-color: rgba(255,255,255,.4); }
@@ -411,3 +413,14 @@ table.quotes { width: 100%; border-collapse: collapse; background: #fff; border:
   .fin-table td { border: 0; padding: 2px 0; }
   .fin-table td:nth-child(2) { grid-column: 1 / -1; font-size: 12.5px; }
 }
+
+/* התקבלה מקדמה */
+.badge.deposit { background: #dff3f4; color: #0e5d63; }
+.deposit-btn { border-color: #0e7c86; color: #0e5d63; }
+.deposit-box { margin: 12px 0; background: #eef8f8; border: 1px solid #bfe3e5; border-radius: 10px; padding: 8px 12px; }
+.deposit-box h3 { margin: 4px 0 6px; color: #0e5d63; }
+.deposit-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.preview-col { min-width: 0; }
+.doc-tabs { display: flex; gap: 6px; margin-bottom: 8px; }
+.doc-tabs button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 20px; padding: 6px 14px; cursor: pointer; color: var(--muted); }
+.doc-tabs button.on { border-color: var(--green); color: var(--green); font-weight: 600; }
