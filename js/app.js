@@ -392,6 +392,7 @@ function renderList() {
                   <button class="icon" data-act="dup" title="שכפול">⧉</button>
                   <button class="icon" data-act="pdf" title="הורדת PDF">⬇</button>
                   <button class="icon" data-act="wa" title="שליחה בוואטסאפ">💬</button>
+                  ${q.status === 'cancelled' ? '' : `<button class="icon" data-act="deposit" title="${q.depositPaid ? 'אישור קבלת מקדמה' : 'התקבלה מקדמה – רישום והפקת אישור'}">🧾</button>`}
                   ${formIcon(q)}${orderLink(q, true)}
                   <button class="icon danger" data-act="del" title="מחיקה">🗑</button>
                 </td>
@@ -434,6 +435,10 @@ function renderList() {
     if (btn.dataset.act === 'dup') duplicateQuote(q);
     if (btn.dataset.act === 'pdf') downloadPdf(q);
     if (btn.dataset.act === 'wa') openWhatsApp(q);
+    if (btn.dataset.act === 'deposit') {
+      if (q.depositPaid) openDepositDialog(q);
+      else if (await setStatus(q, 'deposit')) renderList();
+    }
     if (btn.dataset.act === 'del') deleteQuote(q);
     if (btn.dataset.act === 'send-form') sendForm(q);
     if (btn.dataset.act === 'load-form') loadFromForm(q);
@@ -1432,7 +1437,7 @@ async function renderView(q) {
         <button class="btn ghost" id="v-pdf">⬇ הורדת PDF</button>
         <button class="btn primary wa-main" id="v-wa">💬 שליחה בוואטסאפ</button>
         <span id="v-order">${orderLink(q)}${formButtons(q)}</span>
-        <button class="btn deposit-btn" id="v-dep" ${q.depositPaid ? '' : 'hidden'}>🧾 אישור מקדמה</button>
+        <button class="btn deposit-btn" id="v-dep"></button>
         <a class="btn ghost" href="#/finance/${q.id}" title="תחזית הוצאות ורווח מהאירוע">💰 רווח</a>
         <button class="btn ghost danger" id="v-del">🗑</button>
       </div>
@@ -1489,7 +1494,32 @@ async function renderView(q) {
     renderDepositBox(q);
     if (shownDoc === 'deposit') showDoc();
   };
-  $('#v-dep').addEventListener('click', () => depositAction('send'));
+  // כפתור אחד: לפני שהתקבלה מקדמה – רישום המקדמה (משנה סטטוס ומפיק אישור); אחרי – הפקה ושליחה של האישור
+  const updateDepButton = () => {
+    const btn = $('#v-dep');
+    btn.hidden = q.status === 'cancelled';
+    btn.textContent = q.depositPaid ? '🧾 אישור קבלת מקדמה' : '🧾 התקבלה מקדמה';
+    btn.title = q.depositPaid ? 'הפקה ושליחה של אישור קבלת המקדמה' : 'רישום המקדמה שהתקבלה והפקת אישור ללקוח';
+  };
+  const refreshStatus = () => {
+    const sel = $('#v-status');
+    sel.value = q.status;
+    sel.className = `status-select badge ${q.status}`;
+    $('#v-order').innerHTML = orderLink(q) + formButtons(q);
+    updateDepButton();
+    renderDepositBox(q);
+    const cr = $('#v-cancel-reason');
+    if (cr) {
+      cr.hidden = q.status !== 'cancelled';
+      $('span', cr).textContent = q.cancelReason || '';
+    }
+  };
+  updateDepButton();
+  $('#v-dep').addEventListener('click', async () => {
+    if (q.depositPaid) return openDepositDialog(q);
+    await setStatus(q, 'deposit');
+    refreshStatus();
+  });
   $('#deposit-box').addEventListener('click', (e) => {
     const b = e.target.closest('[data-dep]');
     if (b) depositAction(b.dataset.dep);
@@ -1507,16 +1537,7 @@ async function renderView(q) {
 
   $('#v-status').addEventListener('change', async (e) => {
     await setStatus(q, e.target.value);
-    e.target.value = q.status;
-    e.target.className = `status-select badge ${q.status}`;
-    $('#v-order').innerHTML = orderLink(q) + formButtons(q);
-    $('#v-dep').hidden = !q.depositPaid;
-    renderDepositBox(q);
-    const cr = $('#v-cancel-reason');
-    if (cr) {
-      cr.hidden = q.status !== 'cancelled';
-      $('span', cr).textContent = q.cancelReason || '';
-    }
+    refreshStatus();
   });
   $('#v-order').addEventListener('click', (e) => formAction(e, q));
   $('#v-dup').addEventListener('click', () => duplicateQuote(q));
