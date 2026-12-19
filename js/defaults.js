@@ -119,7 +119,7 @@ export const DEFAULT_SETTINGS = {
   internal: { costPerGuest: 0, fixedCost: 0, commissionPercent: 0 },
   // תחזית הוצאות לאירוע – ערכים לדוגמה, יש לעדכן במסך ההגדרות
   expenses: {
-    partners: ['יקיר', 'טבע'], // הרווח מתחלק שווה בשווה ביניהם
+    partners: ['יקיר', 'חן'], // הרווח מתחלק שווה בשווה ביניהם
     setupHours: 3, // שעות עבודה מעבר לזמן ההגשה: נסיעה, הקמה ופירוק
     staff: [
       { name: 'פיצאיולים', count: 2, rate: 60, type: 'hour' },
@@ -130,6 +130,8 @@ export const DEFAULT_SETTINGS = {
     gas: { ovens: 4, kgPerHourPerOven: 0.7, preheatHours: 1, cylinderKg: 12, cylinderPrice: 280 },
     other: [{ name: 'כלים חד פעמיים', amount: 1.5, per: 'guest' }],
   },
+  // סוגי הוצאות במסך הקיזוזים בין השותפים (אפשר להוסיף סוגים מהמסך עצמו)
+  settlementCategories: ['סופר (קניות)', 'חומרי גלם', 'דלק', 'גז', 'ציוד', 'עובדים', 'אחר'],
   // רשימת קניות: כמויות לאירוע לפי מספר האורחים והמנות שנבחרו – ערכים לדוגמה, יש לעדכן
   shopping: [
     { name: 'קמח 00', category: 'בצק', unit: 'ק״ג', qty: 0.2, per: 'guest', dish: '', price: 6 },

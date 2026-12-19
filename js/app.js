@@ -6,9 +6,10 @@ import {
   ORDER_STATUSES, newOrder, orderRequirements, orderProblems, formSnapshot, orderFromSubmission,
   parseMenuLine, menuLine, visibleItems, chosen, ensureFixed, OTHER_PREFIX, isOther,
 } from './order.js';
-import { esc, eventTypeLabel, guestsText, renderPages, buildOrderBlocks, buildDepositBlocks, pagesToPdfBlob, renderStageCanvases, saveBlob, addMinutes, HEB_MONTHS, eventDateKey, eventDateShort } from './quote-render.js';
+import { esc, formatDate, eventTypeLabel, guestsText, renderPages, buildOrderBlocks, buildDepositBlocks, pagesToPdfBlob, renderStageCanvases, saveBlob, addMinutes, HEB_MONTHS, eventDateKey, eventDateShort } from './quote-render.js';
 import { renderLanding } from './landing-stats.js';
 import { eventProfit, shoppingList, PER_OPTIONS } from './expenses.js';
+import { newSettlement, calcSettlement, combineSettlements, shareRatios, incomeTotal, DEFAULT_CATEGORIES } from './settlement.js';
 
 // ---------- עזרים ----------
 const $ = (s, r = document) => r.querySelector(s);
@@ -103,6 +104,8 @@ const state = {
   formsError: null,
   orderFilter: { q: '', status: '', sort: 'event' },
   financeFilter: { period: 'upcoming' },
+  settlements: [], // התחשבנויות בין השותפים (קיזוזים)
+  settleFilter: 'open',
   landingRange: '30',
 };
 const images = {}; // ref → url
@@ -120,6 +123,7 @@ async function loadData() {
   state.settings = withDefaults(await state.store.getSettings());
   state.quotes = await state.store.listQuotes();
   state.orders = await state.store.listOrders();
+  await loadSettlements();
   await loadForms();
 }
 
@@ -208,6 +212,15 @@ async function route() {
       const q = state.quotes.find((x) => x.id === id);
       if (!q) return notFound();
       return page === 'finance' ? renderEventFinance(q) : renderShopping(q);
+    }
+    if (page === 'settle') {
+      if (!id) return renderSettlements();
+      if (id === 'new') {
+        const [, , , quoteId] = location.hash.split('/');
+        return renderSettlement(newSettlementFor(quoteId));
+      }
+      const x = state.settlements.find((y) => y.id === id);
+      return x ? renderSettlement(x) : notFound();
     }
     if (page === 'customers') return renderCustomers();
     if (page === 'settings') return renderSettings();
@@ -2350,6 +2363,7 @@ function renderEventFinance(src) {
           <a class="btn ghost" href="#/view/${q.id}">📄 הצעה ${esc(q.number)}</a>
           ${o ? `<a class="btn ghost" href="#/order/${o.id}">📦 הזמנה</a>` : ''}
           <a class="btn ghost" href="#/shopping/${q.id}">🛒 רשימת קניות</a>
+          ${settleLink(q)}
           <button class="btn primary" id="fin-save">שמירה</button>
         </div>
       </div>
@@ -2452,6 +2466,417 @@ function renderEventFinance(src) {
     });
   };
   draw();
+}
+
+// ---------- קיזוזים: התחשבנות בין השותפים ----------
+function settleLink(q) {
+  const x = state.settlements.find((y) => (y.quoteIds || []).includes(q.id));
+  return x ? `<a class="btn ghost" href="#/settle/${x.id}">⚖️ קיזוזים</a>` : `<a class="btn ghost" href="#/settle/new/${q.id}" title="התחשבנות בין השותפים לאירוע הזה">⚖️ קיזוזים</a>`;
+}
+const settleTitle = (x) => {
+  if (String(x.title || '').trim()) return x.title;
+  const qs = (x.quoteIds || []).map((id) => state.quotes.find((q) => q.id === id)).filter(Boolean);
+  if (qs.length) return qs.map((q) => q.customer?.name || `הצעה ${q.number}`).join(', ');
+  return `התחשבנות ${formatDate(x.date || x.createdAt?.slice(0, 10)) || ''}`.trim();
+};
+const settleCategories = () => (state.settings.settlementCategories?.length ? state.settings.settlementCategories : DEFAULT_CATEGORIES);
+const transfersText = (r) =>
+  r.transfers.length ? r.transfers.map((t) => `${t.fromName} מעביר ל${t.toName} ${ils(t.amount)}`).join(' · ') : 'אין צורך בהעברה';
+const transfersHtml = (r) =>
+  r.transfers.length
+    ? r.transfers.map((t) => `<div class="transfer"><span><b>${esc(t.fromName)}</b> מעביר ל<b>${esc(t.toName)}</b></span><span class="transfer-amount">${ils(t.amount)}</span></div>`).join('')
+    : `<div class="transfer even">✔ מאוזן – אין צורך בהעברה</div>`;
+
+async function loadSettlements() {
+  state.settlements = await state.store.listSettlements();
+}
+
+function renderSettlements() {
+  const f = state.settleFilter;
+  const all = [...state.settlements].sort((a, b) => (b.date || b.createdAt || '').localeCompare(a.date || a.createdAt || ''));
+  const list = all.filter((x) => (f === 'open' ? !x.settled : f === 'settled' ? x.settled : true));
+  const open = all.filter((x) => !x.settled);
+  const c = combineSettlements(open);
+
+  $('#main').innerHTML = `
+    <div class="page-head">
+      <h1>קיזוזים בין השותפים</h1>
+      <div class="head-actions"><a class="btn primary" href="#/settle/new">+ התחשבנות חדשה</a></div>
+    </div>
+    <p class="hint">מזינים מי שילם על מה (סופר, ציוד, דלק…) ומי קיבל כמה כסף – והמערכת מחשבת את הרווח, כמה נשאר נטו לכל אחד וכמה כל אחד צריך להעביר. התחשבנות יכולה להיות לאירוע, לכמה אירועים או לתקופה.</p>
+    ${
+      open.length
+        ? `<section class="card settle-total">
+            <h2>סה״כ פתוח (${open.length} ${open.length === 1 ? 'התחשבנות' : 'התחשבנויות'} שעוד לא הועברו)</h2>
+            <div class="stats fin-stats">
+              <div class="stat wide"><b>${ils(c.income)}</b><span>הכנסות</span></div>
+              <div class="stat wide"><b>${ils(c.expenses)}</b><span>הוצאות</span></div>
+              <div class="stat wide"><b class="${c.profit < 0 ? 'neg' : ''}">${ils(c.profit)}</b><span>רווח</span></div>
+              ${c.partners.map((p) => `<div class="stat wide"><b class="${p.share < 0 ? 'neg' : ''}">${ils(p.share)}</b><span>נטו ל${esc(p.name)}</span></div>`).join('')}
+            </div>
+            <div class="transfers">${transfersHtml(c)}</div>
+          </section>`
+        : ''
+    }
+    <div class="toolbar">
+      <select id="settle-filter">
+        <option value="open" ${f === 'open' ? 'selected' : ''}>פתוחות</option>
+        <option value="settled" ${f === 'settled' ? 'selected' : ''}>הועברו (סגורות)</option>
+        <option value="all" ${f === 'all' ? 'selected' : ''}>הכל</option>
+      </select>
+    </div>
+    ${
+      list.length
+        ? `<table class="quotes">
+            <thead><tr><th>תאריך</th><th>התחשבנות</th><th>הכנסות</th><th>הוצאות</th><th>רווח</th><th>העברה</th><th>סטטוס</th><th></th></tr></thead>
+            <tbody>${list
+              .map((x) => {
+                const r = calcSettlement(x);
+                return `<tr>
+                  <td data-l="תאריך">${esc(formatDate(x.date)) || '—'}</td>
+                  <td data-l="התחשבנות"><a href="#/settle/${x.id}"><b>${esc(settleTitle(x))}</b></a></td>
+                  <td data-l="הכנסות" class="money">${ils(r.income)}</td>
+                  <td data-l="הוצאות" class="money">${ils(r.expenses)}</td>
+                  <td data-l="רווח" class="money ${r.profit < 0 ? 'neg' : ''}"><b>${ils(r.profit)}</b></td>
+                  <td data-l="העברה">${esc(transfersText(r))}</td>
+                  <td data-l="סטטוס"><span class="pill ${x.settled ? 'ok' : 'wait'}">${x.settled ? 'הועבר' : 'פתוח'}</span></td>
+                  <td class="actions"><a class="icon" href="#/settle/${x.id}" title="פתיחה">✎</a></td>
+                </tr>`;
+              })
+              .join('')}</tbody></table>`
+        : `<div class="empty"><p>${all.length ? 'אין התחשבנויות בסינון הזה.' : 'עוד אין התחשבנויות.'}</p>${
+            all.length ? '' : '<a class="btn primary" href="#/settle/new">+ התחשבנות ראשונה</a>'
+          }</div>`
+    }`;
+  $('#settle-filter').addEventListener('change', (e) => {
+    state.settleFilter = e.target.value;
+    renderSettlements();
+  });
+}
+
+// שורת הכנסה מאירוע: סכום ההצעה כרמז, ומי קיבל כמה ממלאים ידנית
+function incomeFromQuote(q) {
+  return { date: q.event?.date || '', description: `${q.customer?.name || ''} · הצעה ${q.number}`.trim(), quoteId: q.id, amounts: [] };
+}
+
+function newSettlementFor(quoteId) {
+  const x = newSettlement(state.settings.expenses?.partners, today());
+  const q = quoteId && state.quotes.find((y) => y.id === quoteId);
+  if (q) {
+    x.quoteIds = [q.id];
+    x.date = q.event?.date || x.date;
+    x.incomes.push(incomeFromQuote(q));
+  }
+  return x;
+}
+
+function renderSettlement(src) {
+  const x = clone(src);
+  const isNew = !x.id;
+  let lastPayer = 0;
+  const approved = sortQuotes(state.quotes.filter((q) => isApproved(q)), 'event').reverse();
+  const opt = (v, label, sel) => `<option value="${esc(v)}" ${String(v) === String(sel) ? 'selected' : ''}>${esc(label)}</option>`;
+
+  const summary = () => {
+    const r = calcSettlement(x);
+    return `
+      <h2>שורה תחתונה</h2>
+      <div class="stats fin-stats">
+        <div class="stat wide"><b>${ils(r.income)}</b><span>הכנסות</span></div>
+        <div class="stat wide"><b>${ils(r.expenses)}</b><span>הוצאות</span></div>
+        <div class="stat wide"><b class="${r.profit < 0 ? 'neg' : ''}">${ils(r.profit)}</b><span>רווח${r.income ? ` · ${Math.round(r.margin * 100)}%` : ''}</span></div>
+        ${r.partners.map((p) => `<div class="stat wide"><b class="${p.share < 0 ? 'neg' : ''}">${ils(p.share)}</b><span>נטו ל${esc(p.name)}</span></div>`).join('')}
+      </div>
+      <div class="transfers">${transfersHtml(r)}</div>
+      <table class="fin-table settle-table">
+        <thead><tr><th>שותף</th><th>שילם הוצאות</th><th>קיבל הכנסות</th><th>נמצא אצלו עכשיו</th><th>מגיע לו (נטו)</th><th>להעביר / לקבל</th></tr></thead>
+        <tbody>${r.partners
+          .map(
+            (p) => `<tr>
+              <td data-l="שותף"><b>${esc(p.name)}</b> <small class="muted">${Math.round(p.ratio * 100)}%</small></td>
+              <td data-l="שילם הוצאות" class="money">${ils(p.paid)}</td>
+              <td data-l="קיבל הכנסות" class="money">${ils(p.received)}</td>
+              <td data-l="נמצא אצלו עכשיו" class="money">${ils(p.holds)}</td>
+              <td data-l="מגיע לו (נטו)" class="money"><b>${ils(p.share)}</b></td>
+              <td data-l="להעביר / לקבל" class="money ${p.balance < -0.5 ? 'neg' : ''}">${
+                Math.abs(p.balance) < 0.5 ? '—' : p.balance > 0 ? `מקבל ${ils(p.balance)}` : `מעביר ${ils(-p.balance)}`
+              }</td>
+            </tr>`
+          )
+          .join('')}</tbody>
+      </table>
+      ${
+        r.byCategory.length
+          ? `<h3>הוצאות לפי סוג</h3><div class="fin-total cats">${r.byCategory
+              .map((c) => `<div class="sum-row"><span>${esc(c.category)}</span><b>${ils(c.amount)}</b></div>`)
+              .join('')}</div>`
+          : ''
+      }`;
+  };
+  const drawSummary = () => {
+    $('#settle-summary').innerHTML = summary();
+    x.incomes.forEach((inc, i) => {
+      const el = $(`[data-inc-total="${i}"]`);
+      if (el) el.textContent = ils(incomeTotal(inc));
+    });
+  };
+
+  const draw = () => {
+    const cats = settleCategories();
+    const linked = x.quoteIds.map((id) => state.quotes.find((q) => q.id === id)).filter(Boolean);
+    root.innerHTML = `
+      <div class="page-head">
+        <h1>${isNew ? 'התחשבנות חדשה' : esc(settleTitle(x))}</h1>
+        <div class="head-actions">
+          <a class="btn ghost" href="#/settle">→ קיזוזים</a>
+          <button class="btn ghost" data-act="share">📤 שליחת סיכום</button>
+          ${isNew ? '' : `<button class="btn ghost danger" data-act="delete">🗑 מחיקה</button>`}
+          <button class="btn primary" data-act="save">שמירה</button>
+        </div>
+      </div>
+      <form id="settle-form" onsubmit="return false">
+        <section class="card">
+          <div class="grid four">
+            <label class="field span2"><span>שם (רשות)</span><input data-x="title" value="${esc(x.title)}" placeholder="${esc(settleTitle({ ...x, title: '' }))}"></label>
+            <label class="field"><span>תאריך</span><input type="date" data-x="date" value="${esc(x.date)}"></label>
+            <label class="field check settle-done"><input type="checkbox" data-x="settled" ${x.settled ? 'checked' : ''}><span>הכסף הועבר – סגור</span></label>
+          </div>
+          <h3>שותפים וחלוקת הרווח</h3>
+          <div class="grid four">
+            ${x.partners
+              .map(
+                (p, i) => `<label class="field"><span>שותף ${i + 1}</span><input data-partner="${i}" value="${esc(p)}"></label>
+                <label class="field"><span>% מהרווח</span><input type="number" inputmode="decimal" min="0" data-share="${i}" value="${esc(x.shares[i] ?? '')}"></label>`
+              )
+              .join('')}
+          </div>
+          <h3>אירועים (רשות)</h3>
+          <div class="chips">
+            ${linked.map((q) => `<span class="chip">${esc(q.customer?.name)} · ${esc(eventDateShort(q)) || 'ללא תאריך'} · ${ils(calcQuote(q).total)}<button type="button" class="icon" data-unlink="${q.id}" title="הסרה">✕</button></span>`).join('')}
+            <select data-act-link class="link-select">
+              <option value="">+ שיוך אירוע…</option>
+              ${approved
+                .filter((q) => !x.quoteIds.includes(q.id))
+                .map((q) => `<option value="${q.id}">${esc(eventDateShort(q)) || 'ללא תאריך'} · ${esc(q.customer?.name)} · ${ils(calcQuote(q).total)}</option>`)
+                .join('')}
+            </select>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>הוצאות</h2>
+          <p class="hint">מי שילם מהכיס שלו על מה. סוג חדש מוסיפים מהרשימה ("+ סוג חדש").</p>
+          <div class="rows">
+            ${x.expenses
+              .map(
+                (e, i) => `<div class="row-item">
+                  <label class="field"><span>שילם</span><select data-exp="${i}" data-k="partner">${x.partners.map((p, j) => opt(j, p, e.partner)).join('')}</select></label>
+                  <label class="field"><span>סוג</span><select data-exp="${i}" data-k="category">${[...new Set([...cats, e.category].filter(Boolean))]
+                    .map((c) => opt(c, c, e.category))
+                    .join('')}<option value="__new">+ סוג חדש…</option></select></label>
+                  <label class="field grow"><span>תיאור</span><input data-exp="${i}" data-k="description" value="${esc(e.description || '')}" placeholder="למשל: רמי לוי"></label>
+                  <label class="field"><span>תאריך</span><input type="date" data-exp="${i}" data-k="date" value="${esc(e.date || '')}"></label>
+                  <label class="field"><span>סכום (₪)</span><input type="number" inputmode="decimal" data-exp="${i}" data-k="amount" value="${esc(e.amount ?? '')}"></label>
+                  <button type="button" class="icon danger" data-del-exp="${i}" title="הסרה">✕</button>
+                </div>`
+              )
+              .join('')}
+            <div class="add-row">${x.partners.map((p, j) => `<button type="button" class="btn small ghost" data-add-exp="${j}">+ הוצאה של ${esc(p)}</button>`).join('')}</div>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>הכנסות</h2>
+          <p class="hint">כמה כסף הגיע לכל אחד (העברה, ביט, מזומן). אם הכסף כבר התחלק – ממלאים לכל אחד את החלק שלו.</p>
+          <div class="rows">
+            ${x.incomes
+              .map((inc, i) => {
+                const q = inc.quoteId && state.quotes.find((y) => y.id === inc.quoteId);
+                const expected = q ? calcQuote(q).total : 0;
+                return `<div class="row-item">
+                  <label class="field grow"><span>תיאור</span><input data-inc="${i}" data-k="description" value="${esc(inc.description || '')}" placeholder="למשל: מקדמה, יתרה"></label>
+                  <label class="field"><span>תאריך</span><input type="date" data-inc="${i}" data-k="date" value="${esc(inc.date || '')}"></label>
+                  ${x.partners
+                    .map(
+                      (p, j) => `<label class="field"><span>קיבל ${esc(p)} (₪)</span><input type="number" inputmode="decimal" data-inc="${i}" data-amt="${j}" value="${esc(inc.amounts?.[j] ?? '')}"></label>`
+                    )
+                    .join('')}
+                  <div class="inc-total"><small>סה״כ</small><b data-inc-total="${i}">${ils(incomeTotal(inc))}</b></div>
+                  <button type="button" class="icon danger" data-del-inc="${i}" title="הסרה">✕</button>
+                  ${
+                    expected
+                      ? `<div class="inc-hint">סכום ההצעה: <b>${ils(expected)}</b> · ${x.partners
+                          .map((p, j) => `<button type="button" class="link" data-fill-inc="${i}" data-to="${j}">הכל ל${esc(p)}</button>`)
+                          .join(' · ')} · <button type="button" class="link" data-fill-inc="${i}" data-to="split">לפי החלוקה</button></div>`
+                      : ''
+                  }
+                </div>`;
+              })
+              .join('')}
+            <button type="button" class="btn small ghost" data-act="add-inc">+ הכנסה</button>
+          </div>
+        </section>
+
+        <label class="field card"><span>הערות</span><textarea data-x="notes" rows="2">${esc(x.notes || '')}</textarea></label>
+      </form>
+      <section class="card" id="settle-summary"></section>`;
+    drawSummary();
+  };
+
+  const redraw = () => {
+    const y = window.scrollY;
+    draw();
+    window.scrollTo(0, y);
+  };
+  const val = (v) => (v === '' ? '' : Number(v));
+
+  const onEdit = (e) => {
+    const el = e.target;
+    const d = el.dataset;
+    if (d.x) x[d.x] = el.type === 'checkbox' ? el.checked : el.value;
+    else if (d.partner != null) x.partners[d.partner] = el.value;
+    else if (d.share != null) x.shares[d.share] = val(el.value);
+    else if (d.exp != null) {
+      const row = x.expenses[d.exp];
+      if (d.k === 'category' && el.value === '__new') {
+        if (e.type !== 'change') return;
+        const name = (prompt('שם סוג ההוצאה החדש:') || '').trim();
+        if (name) {
+          row.category = name;
+          addSettleCategory(name);
+        }
+        state.dirty = true;
+        return redraw();
+      }
+      row[d.k] = d.k === 'amount' ? val(el.value) : d.k === 'partner' ? Number(el.value) : el.value;
+      if (d.k === 'partner') lastPayer = Number(el.value);
+    } else if (d.inc != null) {
+      const row = x.incomes[d.inc];
+      if (d.amt != null) (row.amounts ??= [])[d.amt] = val(el.value);
+      else row[d.k] = el.value;
+    } else if (d.actLink != null) {
+      if (e.type !== 'change' || !el.value) return;
+      const q = state.quotes.find((y) => y.id === el.value);
+      x.quoteIds.push(q.id);
+      if (!x.incomes.some((inc) => inc.quoteId === q.id)) x.incomes.push(incomeFromQuote(q));
+      if (!x.date && q.event?.date) x.date = q.event.date;
+      state.dirty = true;
+      return redraw();
+    } else return;
+    state.dirty = true;
+    if (d.partner != null && e.type === 'change') return redraw();
+    drawSummary();
+  };
+
+  const onClick = async (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    const d = b.dataset;
+    if (d.addExp != null) {
+      lastPayer = Number(d.addExp);
+      x.expenses.push({ date: today(), partner: lastPayer, category: settleCategories()[0], description: '', amount: '' });
+      state.dirty = true;
+      redraw();
+      $$(`[data-exp="${x.expenses.length - 1}"][data-k="amount"]`)[0]?.focus();
+      return;
+    }
+    if (d.delExp != null) x.expenses.splice(+d.delExp, 1);
+    else if (d.act === 'add-inc') x.incomes.push({ date: today(), description: '', amounts: [] });
+    else if (d.delInc != null) x.incomes.splice(+d.delInc, 1);
+    else if (d.unlink) {
+      x.quoteIds = x.quoteIds.filter((id) => id !== d.unlink);
+      const i = x.incomes.findIndex((inc) => inc.quoteId === d.unlink && !incomeTotal(inc));
+      if (i >= 0) x.incomes.splice(i, 1);
+    } else if (d.fillInc != null) {
+      const inc = x.incomes[d.fillInc];
+      const q = state.quotes.find((y) => y.id === inc.quoteId);
+      const total = q ? calcQuote(q).total : 0;
+      const ratios = shareRatios(x);
+      inc.amounts = x.partners.map((_, j) => (d.to === 'split' ? Math.round(total * ratios[j]) : String(j) === d.to ? total : ''));
+    } else if (d.act === 'save') return save();
+    else if (d.act === 'delete') return remove();
+    else if (d.act === 'share') return share();
+    else return;
+    state.dirty = true;
+    redraw();
+  };
+
+  const save = async () => {
+    x.partners = x.partners.map((p, i) => String(p).trim() || `שותף ${i + 1}`);
+    if (x.settled && !x.settledAt) x.settledAt = today();
+    if (!x.settled) x.settledAt = '';
+    x.updatedAt = new Date().toISOString();
+    busy(true, 'שומר...');
+    try {
+      await state.store.saveSettlement(x);
+      const i = state.settlements.findIndex((y) => y.id === x.id);
+      if (i >= 0) state.settlements[i] = clone(x);
+      else state.settlements.push(clone(x));
+      state.dirty = false;
+      toast('ההתחשבנות נשמרה');
+      if (isNew) go(`#/settle/${x.id}`);
+      else redraw();
+    } catch (err) {
+      toast('שגיאה בשמירה: ' + err.message, 'error');
+    } finally {
+      busy(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm('למחוק את ההתחשבנות?')) return;
+    busy(true, 'מוחק...');
+    try {
+      await state.store.deleteSettlement(x.id);
+      state.settlements = state.settlements.filter((y) => y.id !== x.id);
+      state.dirty = false;
+      toast('נמחק');
+      go('#/settle');
+    } catch (err) {
+      toast('שגיאה במחיקה: ' + err.message, 'error');
+    } finally {
+      busy(false);
+    }
+  };
+
+  const share = async () => {
+    const text = settlementText(x);
+    try {
+      await navigator.clipboard.writeText(text);
+      toast('הסיכום הועתק');
+    } catch {}
+    window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank');
+  };
+
+  // המאזינים על עטיפה שמוחלפת במעבר דף – כדי שלא יצטברו בכל כניסה
+  $('#main').innerHTML = '<div id="settle-page"></div>';
+  const root = $('#settle-page');
+  draw();
+  root.addEventListener('input', onEdit);
+  root.addEventListener('change', onEdit);
+  root.addEventListener('click', onClick);
+}
+
+function addSettleCategory(name) {
+  const cats = settleCategories();
+  if (cats.includes(name)) return;
+  state.settings.settlementCategories = [...cats, name];
+  state.store.saveSettings(state.settings).catch((err) => toast('הסוג לא נשמר בהגדרות: ' + err.message, 'error'));
+}
+
+function settlementText(x) {
+  const r = calcSettlement(x);
+  return [
+    `⚖️ ${settleTitle(x)}${x.date ? ` (${formatDate(x.date)})` : ''}`,
+    `הכנסות: ${ils(r.income)}`,
+    `הוצאות: ${ils(r.expenses)}`,
+    ...r.byCategory.map((c) => `  • ${c.category}: ${ils(c.amount)}`),
+    `רווח: ${ils(r.profit)}`,
+    '',
+    ...r.partners.map((p) => `${p.name}: שילם ${ils(p.paid)}, קיבל ${ils(p.received)}, נטו ${ils(p.share)}`),
+    '',
+    ...(r.transfers.length ? r.transfers.map((t) => `➡️ ${t.fromName} מעביר ל${t.toName} ${ils(t.amount)}`) : ['✔ מאוזן – אין צורך בהעברה']),
+  ].join('\n');
 }
 
 // ---------- רשימת קניות לאירוע ----------
@@ -2778,6 +3203,8 @@ async function renderSettings() {
         <div class="grid">
           <label class="field span2"><span>שמות השותפים (מופרדים בפסיק) – הרווח מתחלק ביניהם שווה בשווה</span>
             <input data-partners value="${esc((s.expenses.partners || []).join(', '))}"></label>
+          <label class="field span2"><span>סוגי הוצאות בקיזוזים (מופרדים בפסיק)</span>
+            <input data-settle-cats value="${esc((s.settlementCategories || []).join(', '))}"></label>
           ${field('שעות עבודה מעבר לזמן ההגשה (נסיעה, הקמה, פירוק)', 'expenses.setupHours', s, { type: 'number' })}
           ${field('עלות חומרי גלם לאורח (כשאין מחירים ברשימת הקניות)', 'expenses.foodPerGuest', s, { type: 'number' })}
         </div>
@@ -2938,6 +3365,10 @@ async function renderSettings() {
       s.expenses.partners = e.target.value.split(',').map((x) => x.trim()).filter(Boolean);
       markDirty();
     }
+    if (e.target.dataset.settleCats !== undefined) {
+      s.settlementCategories = e.target.value.split(',').map((x) => x.trim()).filter(Boolean);
+      markDirty();
+    }
     if (e.target.dataset.paymentMethods !== undefined) {
       s.paymentMethods = e.target.value.split(',').map((x) => x.trim()).filter(Boolean);
       markDirty();
@@ -3034,7 +3465,7 @@ async function renderSettings() {
     try {
       const data = JSON.parse(await file.text());
       if (data.app !== 'pizza-bar-quotes') throw new Error('הקובץ אינו גיבוי של המערכת');
-      if (!confirm(`לשחזר ${data.quotes?.length || 0} הצעות${data.orders?.length ? `, ${data.orders.length} הזמנות` : ''} והגדרות מהגיבוי? הצעות קיימות עם אותו מזהה יוחלפו.`)) return;
+      if (!confirm(`לשחזר ${data.quotes?.length || 0} הצעות${data.orders?.length ? `, ${data.orders.length} הזמנות` : ''}${data.settlements?.length ? `, ${data.settlements.length} התחשבנויות` : ''} והגדרות מהגיבוי? הצעות קיימות עם אותו מזהה יוחלפו.`)) return;
       busy(true, 'משחזר...');
       await state.store.importAll(data);
       await loadData();

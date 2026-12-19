@@ -76,6 +76,21 @@ class LocalStore {
     delete all[id];
     this._set('pb_orders', all);
   }
+  async listSettlements() {
+    return Object.values(this._get('pb_settlements', {}));
+  }
+  async saveSettlement(x) {
+    const all = this._get('pb_settlements', {});
+    if (!x.id) x.id = uid();
+    all[x.id] = x;
+    this._set('pb_settlements', all);
+    return x;
+  }
+  async deleteSettlement(id) {
+    const all = this._get('pb_settlements', {});
+    delete all[id];
+    this._set('pb_settlements', all);
+  }
   async nextNumber(start) {
     const cur = this._get('pb_counter', null);
     const next = Math.max(Number(cur ?? start - 1) + 1, start);
@@ -101,6 +116,7 @@ class LocalStore {
       settings: await this.getSettings(),
       quotes: await this.listQuotes(),
       orders: await this.listOrders(),
+      settlements: await this.listSettlements(),
       images: this._get('pb_images', {}),
       counter: this._get('pb_counter', null),
     };
@@ -113,6 +129,9 @@ class LocalStore {
     const orders = this._get('pb_orders', {});
     for (const o of data.orders || []) orders[o.id] = o;
     this._set('pb_orders', orders);
+    const settlements = this._get('pb_settlements', {});
+    for (const x of data.settlements || []) settlements[x.id] = x;
+    this._set('pb_settlements', settlements);
     this._set('pb_images', { ...this._get('pb_images', {}), ...(data.images || {}) });
     if (data.counter != null) this._set('pb_counter', Math.max(Number(data.counter), Number(this._get('pb_counter', 0))));
   }
@@ -202,6 +221,18 @@ class CloudStore {
   async deleteOrder(id) {
     await this.F.deleteDoc(this._doc('orders', id));
   }
+  async listSettlements() {
+    const snap = await this.F.getDocs(this._col('settlements'));
+    return snap.docs.map((d) => d.data());
+  }
+  async saveSettlement(x) {
+    if (!x.id) x.id = uid();
+    await this.F.setDoc(this._doc('settlements', x.id), JSON.parse(JSON.stringify(x)));
+    return x;
+  }
+  async deleteSettlement(id) {
+    await this.F.deleteDoc(this._doc('settlements', id));
+  }
   async nextNumber(start) {
     const ref = this._doc('meta', 'counter');
     return this.F.runTransaction(this.db, async (tx) => {
@@ -231,6 +262,7 @@ class CloudStore {
       settings: await this.getSettings(),
       quotes: await this.listQuotes(),
       orders: await this.listOrders(),
+      settlements: await this.listSettlements(),
       images: Object.fromEntries(imgs.docs.map((d) => [d.id, d.data().data])),
       counter: counter.exists() ? counter.data().value : null,
     };
@@ -239,6 +271,7 @@ class CloudStore {
     if (data.settings) await this.saveSettings(data.settings);
     for (const q of data.quotes || []) await this.saveQuote(q);
     for (const o of data.orders || []) await this.saveOrder(o);
+    for (const x of data.settlements || []) await this.saveSettlement(x);
     for (const [id, d] of Object.entries(data.images || {})) await this.F.setDoc(this._doc('images', id), { data: d });
     if (data.counter != null) {
       const ref = this._doc('meta', 'counter');
@@ -395,6 +428,17 @@ class SupabaseStore {
   async deleteOrder(id) {
     this._check(await this._table().delete().eq('kind', 'order').eq('id', id));
   }
+  async listSettlements() {
+    return (await this._all('settlement')).map((r) => r.data);
+  }
+  async saveSettlement(x) {
+    if (!x.id) x.id = uid();
+    await this._put('settlement', x.id, JSON.parse(JSON.stringify(x)));
+    return x;
+  }
+  async deleteSettlement(id) {
+    this._check(await this._table().delete().eq('kind', 'settlement').eq('id', id));
+  }
   async nextNumber(start) {
     return this._check(await this.sb.rpc('pb_next_number', { start_at: start }));
   }
@@ -484,6 +528,7 @@ class SupabaseStore {
       settings: await this.getSettings(),
       quotes: await this.listQuotes(),
       orders: await this.listOrders(),
+      settlements: await this.listSettlements(),
       images: Object.fromEntries((await this._all('image')).map((r) => [r.id, r.data])),
       counter: await this._get('counter', 'quote'),
     };
@@ -492,6 +537,7 @@ class SupabaseStore {
     if (data.settings) await this.saveSettings(data.settings);
     for (const q of data.quotes || []) await this.saveQuote(q);
     for (const o of data.orders || []) await this.saveOrder(o);
+    for (const x of data.settlements || []) await this.saveSettlement(x);
     for (const [id, d] of Object.entries(data.images || {})) await this._put('image', id, d);
     if (data.counter != null) {
       const cur = Number((await this._get('counter', 'quote')) ?? 0);
