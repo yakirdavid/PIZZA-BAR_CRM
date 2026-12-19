@@ -67,7 +67,7 @@ test('profit = revenue − expenses (actual amounts win), split equally between 
   assert.ok(p.lines.find((l) => l.label === 'חניה'));
   assert.equal(p.expenses, p.lines.reduce((s, l) => s + l.final, 0));
   assert.equal(p.profit, p.revenue - p.expenses);
-  assert.deepEqual(p.partners.map((x) => x.name), ['יקיר', 'טבע']);
+  assert.deepEqual(p.partners.map((x) => x.name), ['יקיר', 'חן']);
   assert.equal(p.partners[0].share, Math.round(p.profit / 2));
   assert.equal(p.hasActual, true);
 });
