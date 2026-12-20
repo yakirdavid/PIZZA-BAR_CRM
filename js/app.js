@@ -541,7 +541,7 @@ const depositPdfName = (q) => `אישור מקדמה ${q.number} - ${(q.customer
 async function prepareDepositStage(q, stage = $('#doc-stage')) {
   const doc = withLiveBrand(q);
   const imgs = await resolveImages(doc.brand?.images);
-  return renderPages(stage, doc, imgs, buildDepositBlocks(doc, imgs, q.depositPaid));
+  return renderPages(stage, doc, imgs, buildDepositBlocks(doc, imgs, q.depositPaid), { onePage: true });
 }
 
 async function generateDepositPdf(q, { upload = false } = {}) {

@@ -487,7 +487,8 @@ async function waitForImages(root) {
 
 // מחלק את הבלוקים לעמודי A4 בלי לחתוך בלוק באמצע
 // blocks – רשימת בלוקים מוכנה (למשל של הזמנה); אם לא נמסרה – בלוקי הצעת המחיר
-export async function renderPages(stage, q, images, blocks = buildBlocks(q, images)) {
+export async function renderPages(stage, q, images, blocks = buildBlocks(q, images), { onePage = false } = {}) {
+  if (onePage) return renderOnePage(stage, blocks);
   stage.innerHTML = `<div class="q-page measure"><div class="q-content">${blocks
     .map((b) => `<div class="q-blk ${b.tight ? 'tight' : ''}">${b.html}</div>`)
     .join('')}</div></div>`;
@@ -518,6 +519,27 @@ export async function renderPages(stage, q, images, blocks = buildBlocks(q, imag
     .join('');
   await waitForImages(stage);
   return stage.querySelectorAll('.q-page').length;
+}
+
+// מסמך שחייב להיות בעמוד אחד (אישור מקדמה): אם התוכן ארוך מעמוד, מקטינים את כולו באופן יחסי עד שנכנס.
+// העיצוב נשמר; רק הגודל משתנה, ולא מתחת ל-60% כדי שיישאר קריא.
+const MIN_SCALE = 0.6;
+async function renderOnePage(stage, blocks) {
+  stage.innerHTML = pageShell(blocks.map((b) => `<div class="q-blk ${b.tight ? 'tight' : ''}">${b.html}</div>`).join(''), 0, 1);
+  await waitForImages(stage);
+  const content = stage.querySelector('.q-content');
+  const limit = PAGE_H - TOP_BAR - PAGE_PAD_BOTTOM; // כולל הריווח העליון של התוכן
+  let scale = 1;
+  for (let i = 0; i < 10; i++) {
+    const h = content.getBoundingClientRect().height;
+    if (h <= limit || scale <= MIN_SCALE) break;
+    scale = Math.max(MIN_SCALE, scale * Math.min(0.98, limit / h));
+    // רוחב גדול יותר לפני ההקטנה, כך שאחרי ההקטנה התוכן ממלא בדיוק את רוחב העמוד
+    content.style.width = `${794 / scale}px`;
+    content.style.transform = `scale(${scale})`;
+    content.style.transformOrigin = 'top right';
+  }
+  return 1;
 }
 
 // ---------- הפקת PDF ----------
