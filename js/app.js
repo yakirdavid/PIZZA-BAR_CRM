@@ -475,7 +475,8 @@ async function setStatus(q, status) {
     if (reason == null) return false;
   }
   let dep = null;
-  if (status === 'deposit' && q.status !== 'deposit') {
+  // גם הצעה שכבר מסומנת "התקבלה מקדמה" בלי פרטי המקדמה – מבקשים את הפרטים
+  if (status === 'deposit' && (q.status !== 'deposit' || !q.depositPaid)) {
     dep = await askDepositDetails(q);
     if (!dep) return false;
     q.depositPaid = dep;
@@ -670,6 +671,7 @@ function duplicateQuote(q) {
     generated: [],
   });
   delete d.cancelReason;
+  delete d.depositPaid; // המקדמה שייכת להצעה המקורית בלבד
   state.pendingDraft = d;
   go('#/edit/draft');
 }
@@ -1313,7 +1315,7 @@ function renderEditor(q) {
     const saved = state.quotes.find((x) => x.id === q.id);
     if (isApproved(saved) && !isApproved(q) && orderOf(q) && !confirmOrderStatus(q)) return;
     let newDeposit = false;
-    if (q.status === 'deposit' && saved?.status !== 'deposit') {
+    if (q.status === 'deposit' && (saved?.status !== 'deposit' || !q.depositPaid)) {
       const dep = await askDepositDetails(q);
       if (!dep) return;
       q.depositPaid = dep;
