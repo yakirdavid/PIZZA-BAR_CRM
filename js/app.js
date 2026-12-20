@@ -354,7 +354,7 @@ function renderList() {
   const s = state.settings;
   const counts = Object.fromEntries(STATUSES.map((st) => [st.id, 0]));
   state.quotes.forEach((q) => (counts[q.status] = (counts[q.status] || 0) + 1));
-  const upcomingApproved = state.quotes.filter((q) => isApproved(q) && eventDateKey(q) >= today().slice(0, 8));
+  const upcomingApproved = state.quotes.filter((q) => isApproved(q) && q.status !== 'done' && eventDateKey(q) >= today().slice(0, 8));
 
   $('#main').innerHTML = `
     <div class="page-head">
@@ -405,6 +405,7 @@ function renderList() {
                   <button class="icon" data-act="dup" title="שכפול">⧉</button>
                   <button class="icon" data-act="pdf" title="הורדת PDF">⬇</button>
                   <button class="icon" data-act="wa" title="שליחה בוואטסאפ">💬</button>
+                  ${canMarkDone(q) ? '<button class="icon" data-act="done" title="האירוע עבר – סימון כ״אירוע בוצע״">✅</button>' : ''}
                   ${q.status === 'cancelled' ? '' : `<button class="icon" data-act="deposit" title="${q.depositPaid ? 'אישור קבלת מקדמה' : 'התקבלה מקדמה – רישום והפקת אישור'}">🧾</button>`}
                   ${formIcon(q)}${orderLink(q, true)}
                   <button class="icon danger" data-act="del" title="מחיקה">🗑</button>
@@ -448,6 +449,7 @@ function renderList() {
     if (btn.dataset.act === 'dup') duplicateQuote(q);
     if (btn.dataset.act === 'pdf') downloadPdf(q);
     if (btn.dataset.act === 'wa') openWhatsApp(q);
+    if (btn.dataset.act === 'done' && (await setStatus(q, 'done'))) renderList();
     if (btn.dataset.act === 'deposit') {
       if (q.depositPaid) openDepositDialog(q);
       else if (await setStatus(q, 'deposit')) renderList();
@@ -466,9 +468,24 @@ async function persist(q) {
   else state.quotes.push(q);
 }
 
+// האירוע כבר התקיים (לפי תאריך האירוע, או אמצע החודש כשידוע רק החודש)
+const eventPassed = (q) => {
+  const k = eventDateKey(q);
+  return !!k && k < today();
+};
+// הצעה מאושרת שהאירוע שלה עבר ועוד לא סומנה "אירוע בוצע"
+const canMarkDone = (q) => isApproved(q) && q.status !== 'done' && eventPassed(q);
+
 // מעבר לסטטוס "בוטלה" מחייב סיבת ביטול. מחזיר false אם השינוי לא נשמר.
 async function setStatus(q, status) {
   if (!APPROVED_STATUSES.includes(status) && isApproved(q) && orderOf(q) && !confirmOrderStatus(q)) return false;
+  if (status === 'done' && q.status !== 'done' && !eventPassed(q)) {
+    const when = eventDateShort(q);
+    const msg = when
+      ? `האירוע עוד לא התקיים (${when}). לסמן את הצעה ${q.number} כ"אירוע בוצע" בכל זאת?`
+      : `להצעה ${q.number} אין תאריך אירוע. לסמן אותה כ"אירוע בוצע" בכל זאת?`;
+    if (!confirm(msg)) return false;
+  }
   let reason = q.cancelReason;
   if (status === 'cancelled') {
     reason = await askCancelReason(q);
@@ -1453,6 +1470,7 @@ async function renderView(q) {
         <button class="btn primary wa-main" id="v-wa">💬 שליחה בוואטסאפ</button>
         <span id="v-order">${orderLink(q)}${formButtons(q)}</span>
         <button class="btn deposit-btn" id="v-dep"></button>
+        <button class="btn done-btn" id="v-done" title="האירוע עבר – סימון כ״אירוע בוצע״">✅ אירוע בוצע</button>
         <a class="btn ghost" href="#/finance/${q.id}" title="תחזית הוצאות ורווח מהאירוע">💰 רווח</a>
         <button class="btn ghost danger" id="v-del">🗑</button>
       </div>
@@ -1511,6 +1529,7 @@ async function renderView(q) {
   };
   // כפתור אחד: לפני שהתקבלה מקדמה – רישום המקדמה (משנה סטטוס ומפיק אישור); אחרי – הפקה ושליחה של האישור
   const updateDepButton = () => {
+    $('#v-done').hidden = !canMarkDone(q);
     const btn = $('#v-dep');
     btn.hidden = q.status === 'cancelled';
     btn.textContent = q.depositPaid ? '🧾 אישור קבלת מקדמה' : '🧾 התקבלה מקדמה';
@@ -1530,6 +1549,10 @@ async function renderView(q) {
     }
   };
   updateDepButton();
+  $('#v-done').addEventListener('click', async () => {
+    await setStatus(q, 'done');
+    refreshStatus();
+  });
   $('#v-dep').addEventListener('click', async () => {
     if (q.depositPaid) return openDepositDialog(q);
     await setStatus(q, 'deposit');

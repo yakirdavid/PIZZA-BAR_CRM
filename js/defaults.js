@@ -6,11 +6,12 @@ export const STATUSES = [
   { id: 'sent', label: 'נשלחה' },
   { id: 'approved', label: 'אושרה' },
   { id: 'deposit', label: 'התקבלה מקדמה' },
+  { id: 'done', label: 'אירוע בוצע' },
   { id: 'cancelled', label: 'בוטלה' },
 ];
 
-// "התקבלה מקדמה" היא הצעה מאושרת לכל דבר (הזמנות, טופס מנות, אירועים)
-export const APPROVED_STATUSES = ['approved', 'deposit'];
+// "התקבלה מקדמה" ו"אירוע בוצע" הן הצעות מאושרות לכל דבר (הזמנות, טופס מנות, אירועים, כספים וקיזוזים)
+export const APPROVED_STATUSES = ['approved', 'deposit', 'done'];
 export const isApproved = (q) => APPROVED_STATUSES.includes(q?.status);
 
 export const PAYMENT_METHODS = ['העברה בנקאית', 'ביט', 'פייבוקס', 'מזומן', 'כרטיס אשראי', 'צ׳ק', 'אחר'];
