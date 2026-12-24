@@ -303,6 +303,46 @@ function loadScript(src) {
 class SupabaseStore {
   mode = 'cloud';
   user = null;
+  // צוות (ראו supabase-team.sql): חבר צוות עובד על הנתונים של בעל החשבון
+  workspace = null;
+  teamSupported = false;
+  get ownerId() {
+    return this.workspace?.owner_id || this.user?.id;
+  }
+  get isMember() {
+    return !!this.workspace?.member;
+  }
+  // נקרא אחרי כל כניסה: של מי הנתונים. בלי supabase-team.sql – כל משתמש עובד על הנתונים שלו
+  async initWorkspace() {
+    const { data, error } = await this.sb.rpc('pb_workspace');
+    this.workspace = error ? null : data;
+    this.teamSupported = !error;
+  }
+  _teamError(error) {
+    const map = [
+      [/user not found/, 'notfound'],
+      [/cannot add yourself/, 'self'],
+      [/members cannot add/, 'member'],
+      [/another team|has a team/, 'taken'],
+    ];
+    const hit = map.find(([re]) => re.test(error.message));
+    return hit ? storeError(hit[1], error.message) : new Error(error.message);
+  }
+  async listTeam() {
+    const { data, error } = await this.sb.from('pb_team').select('member_id,email,created_at').eq('owner_id', this.user.id).order('created_at');
+    if (error) throw this._teamError(error);
+    return data;
+  }
+  async addMember(email) {
+    const { data, error } = await this.sb.rpc('pb_add_member', { member_email: email });
+    if (error) throw this._teamError(error);
+    return data;
+  }
+  async removeMember(memberId) {
+    const { data, error } = await this.sb.from('pb_team').delete().eq('member_id', memberId).select('member_id');
+    if (error) throw this._teamError(error);
+    if (!data?.length) throw new Error('ההסרה נחסמה במסד הנתונים');
+  }
 
   async init() {
     await this._health();
@@ -347,7 +387,7 @@ class SupabaseStore {
   async _put(kind, id, data) {
     this._check(
       await this._table().upsert(
-        { user_id: this.user.id, kind, id, data, updated_at: new Date().toISOString() },
+        { user_id: this.ownerId, kind, id, data, updated_at: new Date().toISOString() },
         { onConflict: 'user_id,kind,id' }
       )
     );
@@ -388,6 +428,7 @@ class SupabaseStore {
     throw new Error(error.message);
   }
   async signOut() {
+    this.workspace = null;
     await this.sb.auth.signOut();
   }
   async resetPassword(email) {
@@ -457,7 +498,9 @@ class SupabaseStore {
   }
   // טופס אחד לכל הצעה: אם כבר קיים – מעדכנים את התוכן (למשל אחרי שינוי בתפריט) ושומרים על אותו קישור
   async saveForm(token, quoteId, data) {
-    const { error } = await this.sb.from('pb_forms').upsert({ token, quote_id: quoteId, data }, { onConflict: 'token' });
+    const { error } = await this.sb
+      .from('pb_forms')
+      .upsert({ token, user_id: this.ownerId, quote_id: quoteId, data }, { onConflict: 'token' });
     if (error) throw this._formsError(error);
   }
   async markFormLoaded(token) {
@@ -506,7 +549,7 @@ class SupabaseStore {
   }
   // מעלה את ה-PDF לאחסון (bucket ציבורי quotes, שם קובץ אקראי) ומחזיר קישור לשליחה ללקוח
   async uploadPdf(blob, number) {
-    const path = `${this.user.id}/${number}-${uid()}${uid()}.pdf`;
+    const path = `${this.ownerId}/${number}-${uid()}${uid()}.pdf`;
     const bucket = this.sb.storage.from('quotes');
     const { error } = await bucket.upload(path, blob, { contentType: 'application/pdf', cacheControl: '31536000' });
     if (error) {

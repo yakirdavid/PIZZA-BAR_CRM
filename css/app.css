@@ -450,3 +450,13 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent-dark)
 /* אירוע בוצע */
 .badge.done { background: #ece6f5; color: #4b2d7f; }
 .done-btn { border-color: #6b4fa0; color: #4b2d7f; }
+
+/* צוות */
+.who { color: #fff; opacity: .85; font-size: 13px; white-space: nowrap; }
+.team { margin-top: 20px; }
+.team-members { list-style: none; margin: 0 0 12px; padding: 0; }
+.team-members li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid #f1ece5; }
+.team-members li span { flex: 1; font-weight: 600; }
+.team-add { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.team-add input { flex: 1; min-width: 200px; }
+@media (max-width: 640px) { .who { display: none; } }

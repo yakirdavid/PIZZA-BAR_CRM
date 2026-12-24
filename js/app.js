@@ -125,7 +125,22 @@ async function loadData() {
   state.orders = await state.store.listOrders();
   await loadSettlements();
   await loadForms();
+  state.loadedAt = Date.now();
 }
+
+// כשחוזרים למערכת (למשל מוואטסאפ) – טוענים מחדש, כדי לראות מה שותף אחר שינה בינתיים.
+// לא בזמן עריכה, לא כשחלון פתוח, ולא יותר מפעם ב-20 שניות.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !state.settings || state.store?.mode !== 'cloud') return;
+  if (state.dirty || $('.modal-back') || Date.now() - (state.loadedAt || 0) < 20000) return;
+  if (/^#\/(edit|new|order-edit|order-new|settings)/.test(location.hash)) return;
+  try {
+    await loadData();
+    if (!state.dirty && !$('.modal-back')) route();
+  } catch (err) {
+    console.error('refresh failed', err);
+  }
+});
 
 async function loadForms() {
   if (!state.store.formsSupported) return;
@@ -3374,7 +3389,9 @@ async function renderSettings() {
       }</p>
       <button class="btn" id="bk-export">⬇ הורדת גיבוי מלא</button>
       <label class="btn ghost">⬆ שחזור מגיבוי<input type="file" accept=".json,application/json" id="bk-import" hidden></label>
-    </section>`;
+    </section>
+    <section class="card team" id="team-card"></section>`;
+  renderTeamCard();
 
   draw();
   const form = $('#set-form');
@@ -3595,6 +3612,102 @@ function renderSetPassword() {
 
 // ---------- אתחול ----------
 // מסך כשהשרת לא זמין – במקום להיתקע או להציג "סיסמה שגויה"
+// ---------- צוות: משתמשים נוספים שעובדים על אותם נתונים ----------
+// מי מחובר – ליד כפתור היציאה, כדי שכל שותף יראה עם איזה משתמש הוא עובד
+function showSignedIn(user) {
+  const btn = $('#logout');
+  if (!btn || !user?.email) return;
+  btn.title = `מחובר: ${user.email}${state.store.isMember ? ' (חבר צוות)' : ''}`;
+  let tag = $('#who');
+  if (!tag) {
+    tag = document.createElement('span');
+    tag.id = 'who';
+    tag.className = 'who';
+    btn.before(tag);
+  }
+  tag.textContent = `👤 ${user.email.split('@')[0]}`;
+  tag.title = btn.title;
+}
+
+async function renderTeamCard() {
+  const card = $('#team-card');
+  if (!card) return;
+  const st = state.store;
+  const head = '<h2>👥 צוות</h2>';
+  if (st.mode !== 'cloud' || !('teamSupported' in st)) {
+    card.innerHTML = `${head}<p class="hint">כמה משתמשים על אותם נתונים זמין רק עם Supabase.</p>`;
+    return;
+  }
+  if (!st.teamSupported) {
+    card.innerHTML = `${head}<p class="hint">כדי לתת גישה לשותף עם משתמש משלו, צריך להריץ פעם אחת את הקובץ <b>supabase-team.sql</b> ב-Supabase (SQL Editor). ההסבר ב-README.</p>`;
+    return;
+  }
+  if (st.isMember) {
+    card.innerHTML = `${head}<p class="hint">אתה מחובר כ<b>חבר צוות</b>: אתה רואה ועורך את הנתונים של בעל החשבון. רק בעל החשבון יכול להוסיף או להסיר חברי צוות.</p>`;
+    return;
+  }
+  card.innerHTML = `${head}<p class="hint">חברי צוות נכנסים עם אימייל וסיסמה משלהם ועובדים על אותם נתונים כמוך: הצעות, הזמנות, כספים והגדרות.</p><div id="team-list"><span class="spinner small"></span></div>`;
+  let members = [];
+  try {
+    members = await st.listTeam();
+  } catch (err) {
+    $('#team-list', card).innerHTML = `<p class="hint">⚠️ ${esc(err.message)}</p>`;
+    return;
+  }
+  $('#team-list', card).innerHTML = `
+    ${
+      members.length
+        ? `<ul class="team-members">${members
+            .map(
+              (m) => `<li><span dir="ltr">${esc(m.email || m.member_id)}</span>
+                <small>מ-${esc(new Date(m.created_at).toLocaleDateString('he-IL'))}</small>
+                <button class="btn small ghost danger" data-remove="${esc(m.member_id)}" data-email="${esc(m.email || '')}">הסרה</button></li>`
+            )
+            .join('')}</ul>`
+        : '<p class="hint">עדיין אין חברי צוות.</p>'
+    }
+    <div class="team-add">
+      <input type="email" id="team-email" dir="ltr" placeholder="האימייל של השותף" autocomplete="off">
+      <button class="btn primary" id="team-add-btn">➕ הוספה לצוות</button>
+    </div>
+    <p class="hint">קודם פותחים לשותף משתמש ב-Supabase: <b>Authentication → Users → Add user</b> (עם Auto Confirm User), ואז מוסיפים כאן את האימייל שלו.</p>`;
+  $('#team-add-btn', card).addEventListener('click', async () => {
+    const email = $('#team-email', card).value.trim();
+    if (!/^\S+@\S+\.\S+$/.test(email)) return toast('יש להזין אימייל תקין', 'error');
+    busy(true, 'מוסיף...');
+    try {
+      await st.addMember(email);
+      toast(`${email} נוסף לצוות`);
+      renderTeamCard();
+    } catch (err) {
+      const msg = {
+        notfound: 'לא נמצא משתמש עם האימייל הזה. קודם פותחים לו משתמש ב-Supabase: Authentication → Users → Add user',
+        self: 'זה המשתמש שלך',
+        member: 'רק בעל החשבון יכול להוסיף חברי צוות',
+        taken: 'המשתמש הזה כבר משויך לצוות אחר',
+      }[err.code];
+      toast(msg || 'ההוספה נכשלה: ' + err.message, 'error');
+    } finally {
+      busy(false);
+    }
+  });
+  $('#team-list', card).addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-remove]');
+    if (!b) return;
+    if (!confirm(`להסיר את ${b.dataset.email || 'המשתמש'} מהצוות? הגישה שלו לנתונים תיחסם מיד.`)) return;
+    busy(true, 'מסיר...');
+    try {
+      await st.removeMember(b.dataset.remove);
+      toast('הוסר מהצוות');
+      renderTeamCard();
+    } catch (err) {
+      toast('ההסרה נכשלה: ' + err.message, 'error');
+    } finally {
+      busy(false);
+    }
+  });
+}
+
 function renderServerDown(err) {
   busy(false);
   document.body.classList.add('logged-out');
@@ -3650,6 +3763,8 @@ async function start() {
     } catch {}
     busy(true, 'טוען נתונים...');
     try {
+      await state.store.initWorkspace?.(); // חבר צוות עובד על הנתונים של בעל החשבון
+      showSignedIn(user);
       await loadData();
     } catch (err) {
       toast('שגיאה בטעינת נתונים: ' + err.message, 'error');
