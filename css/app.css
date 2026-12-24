@@ -460,3 +460,11 @@ button.link { background: none; border: 0; padding: 0; color: var(--accent-dark)
 .team-add { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .team-add input { flex: 1; min-width: 200px; }
 @media (max-width: 640px) { .who { display: none; } }
+
+/* מי יצר ומי שינה */
+small.by { display: block; color: var(--muted); font-size: 11.5px; font-weight: 400; }
+.history { margin-top: 12px; }
+.history-list { list-style: none; margin: 6px 0 0; padding: 0; max-height: 280px; overflow: auto; }
+.history-list li { padding: 6px 0; border-bottom: 1px solid #f1ece5; font-size: 13px; line-height: 1.5; }
+.history-list time { color: var(--muted); direction: ltr; unicode-bidi: isolate; }
+.history-list em { display: block; color: var(--muted); font-style: normal; font-size: 12px; }

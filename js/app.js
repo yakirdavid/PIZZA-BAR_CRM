@@ -126,6 +126,79 @@ async function loadData() {
   await loadSettlements();
   await loadForms();
   state.loadedAt = Date.now();
+  savedStatus.clear();
+  state.quotes.forEach((q) => markSaved('quote', q));
+  state.orders.forEach((o) => markSaved('order', o));
+}
+
+// ---------- מי עשה מה: יוצר, עורך אחרון והיסטוריית שינויים ----------
+// המשתמש המחובר (בצוות – כל שותף נרשם בשמו)
+function actor() {
+  const u = state.store?.user;
+  return u?.email ? { id: u.id, email: u.email } : { id: null, email: 'מקומי' };
+}
+const actorName = (a) => String((typeof a === 'string' ? a : a?.email) || '').split('@')[0] || '—';
+// הסטטוס האחרון שנשמר לכל הצעה/הזמנה – כך כל שינוי סטטוס נרשם, מכל מקום במערכת
+const savedStatus = new Map();
+const markSaved = (kind, rec) => savedStatus.set(`${kind}:${rec.id}`, rec.status);
+
+// לפני שמירה: יוצר (ברשומה חדשה), עורך אחרון ושורה בהיסטוריה
+// action: 'edit' (שמירה ממסך העריכה) או 'note' עם note (למשל עדכון פרטי מקדמה)
+function stamp(rec, kind, { action, note } = {}) {
+  const by = actor();
+  const at = new Date().toISOString();
+  const isNew = !rec.id;
+  const h = (rec.history ||= []);
+  const add = (e) => h.push({ at, by: by.email, ...e });
+  if (isNew) {
+    rec.createdBy = by;
+    add({ type: 'created', to: rec.status });
+  } else {
+    const prev = savedStatus.get(`${kind}:${rec.id}`);
+    if (prev !== undefined && prev !== rec.status) {
+      const e = { type: 'status', from: prev, to: rec.status };
+      if (kind === 'quote' && rec.status === 'cancelled' && rec.cancelReason) e.note = rec.cancelReason;
+      if (kind === 'quote' && rec.status === 'deposit' && rec.depositPaid)
+        e.note = `מקדמה ${formatILS(rec.depositPaid.amount)}${rec.depositPaid.method ? ` · ${rec.depositPaid.method}` : ''}`;
+      add(e);
+    }
+    if (action === 'edit') {
+      // כמה שמירות רצופות של אותו משתמש בתוך 10 דקות נרשמות כעריכה אחת
+      const last = h.at(-1);
+      if (last?.type === 'edit' && last.by === by.email && Date.parse(at) - Date.parse(last.at) < 10 * 60e3) last.at = at;
+      else add({ type: 'edit' });
+    }
+    if (action === 'note' && note) add({ type: 'note', note });
+  }
+  rec.updatedBy = by;
+  if (h.length > 200) rec.history = h.slice(-200);
+}
+
+function historyHtml(rec, labelOf, noun) {
+  const items = [...(rec.history || [])].reverse();
+  const who = rec.createdBy ? actorName(rec.createdBy) : '';
+  const when = (iso) => new Date(iso).toLocaleString('he-IL', { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' });
+  const text = (e) => {
+    if (e.type === 'created') return `יצירת ה${noun}${e.to ? ` בסטטוס «${esc(labelOf(e.to))}»` : ''}`;
+    if (e.type === 'status') return `שינוי סטטוס מ«${esc(labelOf(e.from))}» ל«${esc(labelOf(e.to))}»`;
+    if (e.type === 'edit') return `עריכת ה${noun}`;
+    return esc(e.note || '');
+  };
+  return `<div class="history">
+    <h3>🕓 היסטוריית שינויים</h3>
+    ${who ? `<div class="sum-row muted"><span>נוצר/ה ע״י</span><b>${esc(who)}</b></div>` : ''}
+    ${rec.updatedBy ? `<div class="sum-row muted"><span>שינוי אחרון ע״י</span><b>${esc(actorName(rec.updatedBy))}</b></div>` : ''}
+    ${
+      items.length
+        ? `<ul class="history-list">${items
+            .map(
+              (e) => `<li><div><time>${esc(when(e.at))}</time> · <b>${esc(actorName(e.by))}</b></div>
+                <div>${text(e)}</div>${e.note && e.type !== 'note' ? `<em>${esc(e.note)}</em>` : ''}</li>`
+            )
+            .join('')}</ul>`
+        : '<p class="hint">עדיין אין שינויים רשומים. מעכשיו כל שינוי נרשם כאן.</p>'
+    }
+  </div>`;
 }
 
 // כשחוזרים למערכת (למשל מוואטסאפ) – טוענים מחדש, כדי לראות מה שותף אחר שינה בינתיים.
@@ -408,7 +481,7 @@ function renderList() {
               const c = calcQuote(q);
               return `<tr data-id="${q.id}">
                 <td data-l="מס׳" class="num"><a href="#/view/${q.id}">${esc(q.number)}</a></td>
-                <td data-l="לקוח"><a href="#/view/${q.id}"><b>${esc(q.customer?.name)}</b></a></td>
+                <td data-l="לקוח"><a href="#/view/${q.id}"><b>${esc(q.customer?.name)}</b></a>${q.createdBy ? `<small class="by" title="נוצרה ע״י ${esc(q.createdBy.email)}">👤 ${esc(actorName(q.createdBy))}</small>` : ''}</td>
                 <td data-l="טלפון"><a href="tel:${esc(normPhone(q.customer?.phone))}" dir="ltr">${esc(q.customer?.phone)}</a></td>
                 <td data-l="אירוע">${esc(eventTypeLabel(q))}</td>
                 <td data-l="תאריך">${esc(eventDateShort(q)) || '—'}</td>
@@ -475,9 +548,11 @@ function renderList() {
   });
 }
 
-async function persist(q) {
+async function persist(q, opts) {
+  stamp(q, 'quote', opts);
   q.updatedAt = new Date().toISOString();
   await state.store.saveQuote(q);
+  markSaved('quote', q);
   const i = state.quotes.findIndex((x) => x.id === q.id);
   if (i >= 0) state.quotes[i] = q;
   else state.quotes.push(q);
@@ -704,6 +779,9 @@ function duplicateQuote(q) {
   });
   delete d.cancelReason;
   delete d.depositPaid; // המקדמה שייכת להצעה המקורית בלבד
+  delete d.history;
+  delete d.createdBy;
+  delete d.updatedBy;
   state.pendingDraft = d;
   go('#/edit/draft');
 }
@@ -789,7 +867,7 @@ async function generatePdf(q, { saveCopy = true, frozen = false, upload = false 
     }
   }
   if (saveCopy && q.id) {
-    const { generated, ...snap } = doc;
+    const { generated, history, ...snap } = doc;
     const copy = { at: new Date().toISOString(), total: calcQuote(doc).total, snapshot: clone(snap) };
     if (url) copy.url = url;
     q.generated = [copy, ...(generated || [])].slice(0, 15);
@@ -1359,7 +1437,7 @@ function renderEditor(q) {
     try {
       if (!q.number) q.number = await state.store.nextNumber(Number(s.numbering.start) || 1);
       q.brand = withLiveBrand(q).brand;
-      await persist(q);
+      await persist(q, { action: 'edit' });
       state.dirty = false;
       toast(`הצעה ${q.number} נשמרה`);
       if (newDeposit) state.pendingDepositDialog = q.id;
@@ -1508,6 +1586,7 @@ async function renderView(q) {
         <div class="internal-notes" id="v-cancel-reason" ${q.status === 'cancelled' ? '' : 'hidden'}><b>סיבת ביטול:</b><br><span>${esc(q.cancelReason || '')}</span></div>
         ${q.internalNotes ? `<div class="internal-notes"><b>הערות פנימיות:</b><br>${esc(q.internalNotes).replace(/\n/g, '<br>')}</div>` : ''}
         <div id="deposit-box">${depositBoxHtml(q)}</div>
+        <div id="history-box">${historyHtml(q, statusLabel, 'הצעה')}</div>
         <div id="copies-box">${copiesHtml(q)}</div>
       </aside>
     </div>`;
@@ -1537,9 +1616,11 @@ async function renderView(q) {
     const dep = await askDepositDetails(q);
     if (!dep) return;
     q.depositPaid = { ...dep, url: undefined };
-    await persist(q);
+    await persist(q, { action: 'note', note: `עדכון פרטי המקדמה: ${formatILS(dep.amount)}${dep.method ? ` · ${dep.method}` : ''}` });
     toast('פרטי המקדמה עודכנו');
     renderDepositBox(q);
+    const hb = $('#history-box');
+    if (hb) hb.innerHTML = historyHtml(q, statusLabel, 'הצעה');
     if (shownDoc === 'deposit') showDoc();
   };
   // כפתור אחד: לפני שהתקבלה מקדמה – רישום המקדמה (משנה סטטוס ומפיק אישור); אחרי – הפקה ושליחה של האישור
@@ -1557,6 +1638,8 @@ async function renderView(q) {
     $('#v-order').innerHTML = orderLink(q) + formButtons(q);
     updateDepButton();
     renderDepositBox(q);
+    const hb = $('#history-box');
+    if (hb) hb.innerHTML = historyHtml(q, statusLabel, 'הצעה');
     const cr = $('#v-cancel-reason');
     if (cr) {
       cr.hidden = q.status !== 'cancelled';
@@ -1653,9 +1736,11 @@ function orderLink(q, icon = false) {
     : `<a class="btn order-btn" href="#/order-new/${q.id}">📦 יצירת הזמנה</a>`;
 }
 
-async function persistOrder(o) {
+async function persistOrder(o, opts) {
+  stamp(o, 'order', opts);
   o.updatedAt = new Date().toISOString();
   await state.store.saveOrder(o);
+  markSaved('order', o);
   const i = state.orders.findIndex((x) => x.id === o.id);
   if (i >= 0) state.orders[i] = o;
   else state.orders.push(o);
@@ -1849,7 +1934,7 @@ function renderOrders() {
               const missing = q.id ? orderProblems(o, orderReq(q)).length : 0;
               return `<tr data-id="${o.id}">
                 <td data-l="מס׳" class="num"><a href="#/order/${o.id}">${esc(o.number)}</a></td>
-                <td data-l="לקוח"><a href="#/order/${o.id}"><b>${esc(q.customer?.name)}</b></a></td>
+                <td data-l="לקוח"><a href="#/order/${o.id}"><b>${esc(q.customer?.name)}</b></a>${o.createdBy ? `<small class="by" title="נוצרה ע״י ${esc(o.createdBy.email)}">👤 ${esc(actorName(o.createdBy))}</small>` : ''}</td>
                 <td data-l="טלפון"><a href="tel:${esc(normPhone(q.customer?.phone))}" dir="ltr">${esc(q.customer?.phone)}</a></td>
                 <td data-l="אירוע">${esc(eventTypeLabel(q))}</td>
                 <td data-l="תאריך">${esc(eventDateShort(q)) || '—'}</td>
@@ -2050,7 +2135,7 @@ function renderOrderEditor(o, q) {
     busy(true, 'שומר...');
     try {
       const isNew = !o.id;
-      await persistOrder(o);
+      await persistOrder(o, { action: 'edit' });
       if (isNew && o.formToken) {
         try {
           await state.store.markFormLoaded(o.formToken);
@@ -2110,6 +2195,7 @@ async function renderOrderView(o, q) {
         ${o.sentAt ? `<div class="sum-row muted"><span>נשלחה ללקוח</span><b>${new Date(o.sentAt).toLocaleDateString('he-IL')}</b></div>` : ''}
         ${o.lastPdf?.url ? `<p><a class="btn small ghost" href="${esc(o.lastPdf.url)}" target="_blank" rel="noopener">🔗 הקישור האחרון שנשלח</a></p>` : ''}
         ${o.internalNotes ? `<div class="internal-notes"><b>הערות פנימיות:</b><br>${esc(o.internalNotes).replace(/\n/g, '<br>')}</div>` : ''}
+        <div id="o-history-box">${historyHtml(o, orderStatusLabel, 'הזמנה')}</div>
       </aside>
     </div>`;
 
@@ -2130,6 +2216,8 @@ async function renderOrderView(o, q) {
     o.status = e.target.value;
     await persistOrder(o);
     e.target.className = `status-select badge o-${o.status}`;
+    const ob = $('#o-history-box');
+    if (ob) ob.innerHTML = historyHtml(o, orderStatusLabel, 'הזמנה');
     toast(`סטטוס ההזמנה עודכן: ${orderStatusLabel(o.status)}`);
   });
   $('#o-print').addEventListener('click', async () => {
@@ -2574,7 +2662,7 @@ function renderSettlements() {
                 const r = calcSettlement(x);
                 return `<tr>
                   <td data-l="תאריך">${esc(formatDate(x.date)) || '—'}</td>
-                  <td data-l="התחשבנות"><a href="#/settle/${x.id}"><b>${esc(settleTitle(x))}</b></a></td>
+                  <td data-l="התחשבנות"><a href="#/settle/${x.id}"><b>${esc(settleTitle(x))}</b></a>${x.createdBy ? `<small class="by" title="נוצרה ע״י ${esc(x.createdBy.email)}">👤 ${esc(actorName(x.createdBy))}</small>` : ''}</td>
                   <td data-l="הכנסות" class="money">${ils(r.income)}</td>
                   <td data-l="הוצאות" class="money">${ils(r.expenses)}</td>
                   <td data-l="רווח" class="money ${r.profit < 0 ? 'neg' : ''}"><b>${ils(r.profit)}</b></td>
@@ -2846,6 +2934,8 @@ function renderSettlement(src) {
     if (x.settled && !x.settledAt) x.settledAt = today();
     if (!x.settled) x.settledAt = '';
     x.updatedAt = new Date().toISOString();
+    if (!x.id) x.createdBy = actor();
+    x.updatedBy = actor();
     busy(true, 'שומר...');
     try {
       await state.store.saveSettlement(x);
