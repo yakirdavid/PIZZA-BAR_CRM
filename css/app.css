@@ -546,3 +546,6 @@ small.by { display: block; color: var(--muted); font-size: 11.5px; font-weight: 
 .fb-table tbody tr:not(.nolabel) { cursor: pointer; }
 .fb-table tbody tr:not(.nolabel):hover { background: #faf7f3; }
 .fb-table td.best { font-weight: 800; color: var(--green); }
+
+.fb-toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+.fb-del { flex: none; }

@@ -4019,7 +4019,7 @@ async function renderFeedback() {
             <div class="hint">${esc(new Date(r.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}${r.label ? ` · ${esc(r.label)}` : ''}${
               q ? ` · <a href="#/view/${q.id}">הצעה ${esc(q.number)}</a>` : ''
             }</div></div>
-          <button class="icon danger" data-fb-del="${r.id}" data-fb-kind="${r.kind}" title="מחיקה">🗑</button>
+          <button class="btn small ghost danger fb-del" data-fb-del="${r.id}" data-fb-kind="${r.kind}">🗑 מחיקה</button>
         </div>
         <div class="fb-answer-ratings">
           ${def.ratings
@@ -4041,10 +4041,12 @@ async function renderFeedback() {
   $('#fb-body').innerHTML = `
     ${sendCard}
     ${
-      labels.length > 1
-        ? `<div class="toolbar"><select id="fb-filter"><option value="">כל ה${def.name}</option>${labels
+      labels.length
+        ? `<div class="toolbar fb-toolbar"><select id="fb-filter"><option value="">כל ה${def.name}</option>${labels
             .map((l) => `<option ${l === filter ? 'selected' : ''}>${esc(l)}</option>`)
-            .join('')}</select></div>`
+            .join('')}</select>${
+            filter ? `<button class="btn small ghost danger" id="fb-del-group">🗑 מחיקת כל ${shown.length} המשובים של "${esc(filter)}"</button>` : ''
+          }</div>`
         : ''
     }
     ${
@@ -4131,6 +4133,21 @@ async function renderFeedback() {
   });
   $('#fb-filter')?.addEventListener('change', (e) => {
     state.feedbackFilter = e.target.value;
+    renderFeedback();
+  });
+  // מחיקת כל המשובים של סדנה/אירוע אחד (למשל משובי בדיקה)
+  $('#fb-del-group')?.addEventListener('click', async () => {
+    if (!confirm(`למחוק את כל ${shown.length} המשובים של "${filter}", כולל התמונות והסרטונים? לא ניתן לבטל.`)) return;
+    let failed = 0;
+    for (const r of shown) {
+      try {
+        await state.store.deleteFeedback(r.id, r.kind);
+      } catch {
+        failed++;
+      }
+    }
+    toast(failed ? `${shown.length - failed} נמחקו, ${failed} נכשלו` : `${shown.length} משובים נמחקו`, failed ? 'error' : undefined);
+    state.feedbackFilter = '';
     renderFeedback();
   });
   $('#fb-body').addEventListener('click', async (e) => {
