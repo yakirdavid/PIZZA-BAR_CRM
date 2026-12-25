@@ -1,7 +1,7 @@
 -- PIZZA-BAR | שאלוני משוב: סדנאות ואירועים, כולל תמונות
 -- להריץ פעם אחת: Supabase → SQL Editor → New query → להדביק → Run (בטוח להריץ שוב)
 --
--- המשתתף/הלקוח ממלא שאלון בדף ציבורי (feedback.html), יכול רק לשלוח, ולצרף עד 10 תמונות.
+-- המשתתף/הלקוח ממלא שאלון בדף ציבורי (feedback.html), יכול רק לשלוח, ולצרף עד 30 תמונות וסרטונים.
 -- הרשאות:
 --   משובים ותמונות של אירועים – בעל החשבון והשותפים בצוות.
 --   משובים ותמונות של סדנאות – בעל החשבון בלבד. שותפים בצוות לא רואים אותם בכלל.
@@ -109,8 +109,10 @@ begin
      and (jsonb_typeof(answers -> 'nps') <> 'number' or (answers ->> 'nps')::numeric not between 0 and 10) then
     raise exception 'bad nps';
   end if;
-  -- מספר התמונות שיצורפו (0–10)
-  if answers ? 'photos' and (jsonb_typeof(answers -> 'photos') <> 'number' or (answers ->> 'photos')::numeric not in (0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)) then
+  -- מספר הקבצים (תמונות וסרטונים) שיצורפו: 0–30
+  if answers ? 'photos' and (jsonb_typeof(answers -> 'photos') <> 'number'
+     or (answers ->> 'photos')::numeric <> trunc((answers ->> 'photos')::numeric)
+     or (answers ->> 'photos')::numeric not between 0 and 30) then
     raise exception 'bad photos';
   end if;
   -- הגנה מהצפה: לא יותר מ-30 שאלונים בדקה לחשבון
@@ -153,12 +155,13 @@ $$;
 revoke all on function public.pb_submit_feedback(uuid, text, text, text, jsonb) from public;
 grant execute on function public.pb_submit_feedback(uuid, text, text, text, jsonb) to anon, authenticated;
 
--- ---------- תמונות ----------
--- תיקייה לכל משוב: <בעל החשבון>/<workshop|event>/<מספר משוב>/<קובץ>.jpg
--- העלאה מותרת רק למשוב שנשלח בשעה האחרונה, ועד מספר התמונות שהוצהר בו (מקסימום 10).
+-- ---------- תמונות וסרטונים ----------
+-- תיקייה לכל משוב: <בעל החשבון>/<workshop|event>/<מספר משוב>/<קובץ>.jpg|mp4|mov|webm
+-- העלאה מותרת רק למשוב שנשלח בשעה האחרונה, ועד מספר הקבצים שהוצהר בו (מקסימום 30). עד 50MB לקובץ.
 insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('pb-feedback', 'pb-feedback', false, 5242880, array['image/jpeg'])
-on conflict (id) do update set public = false, file_size_limit = 5242880, allowed_mime_types = array['image/jpeg'];
+values ('pb-feedback', 'pb-feedback', false, 52428800, array['image/jpeg', 'video/mp4', 'video/quicktime', 'video/webm'])
+on conflict (id) do update set public = false, file_size_limit = 52428800,
+  allowed_mime_types = array['image/jpeg', 'video/mp4', 'video/quicktime', 'video/webm'];
 
 create or replace function public.pb_feedback_upload_ok(path text)
 returns boolean
@@ -172,7 +175,7 @@ declare
   f public.pb_feedback;
   n int;
 begin
-  if path !~ '^[0-9a-f-]{36}/(workshop|event)/[0-9]{1,18}/[A-Za-z0-9_-]{1,40}\.jpg$' then
+  if path !~ '^[0-9a-f-]{36}/(workshop|event)/[0-9]{1,18}/[A-Za-z0-9_-]{1,40}\.(jpg|mp4|mov|webm)$' then
     return false;
   end if;
   select * into f from public.pb_feedback
@@ -182,7 +185,7 @@ begin
   end if;
   select count(*) into n from storage.objects o
     where o.bucket_id = 'pb-feedback' and o.name like p[1] || '/' || p[2] || '/' || p[3] || '/%';
-  return n < least(coalesce((f.data ->> 'photos')::int, 0), 10);
+  return n < least(coalesce((f.data ->> 'photos')::int, 0), 30);
 end;
 $$;
 

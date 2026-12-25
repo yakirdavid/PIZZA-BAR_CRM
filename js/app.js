@@ -3847,10 +3847,19 @@ async function savePhotosToPhone() {
   try {
     if (!state.feedbackBlobs) {
       btn.disabled = true;
-      btn.textContent = `מכין ${list.length} תמונות…`;
-      const blobs = await Promise.all(list.map((ph) => fetch(ph.url).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))));
+      const blobs = [];
+      for (const ph of list) {
+        btn.textContent = `מכין ${blobs.length + 1}/${list.length}…`;
+        const r = await fetch(ph.url);
+        if (!r.ok) throw new Error(r.status);
+        blobs.push(await r.blob());
+      }
       const day = today();
-      state.feedbackBlobs = blobs.map((b, i) => new File([b], `pizzabar-${day}-${i + 1}.jpg`, { type: 'image/jpeg' }));
+      const mime = { jpg: 'image/jpeg', mp4: 'video/mp4', mov: 'video/quicktime', webm: 'video/webm' };
+      state.feedbackBlobs = blobs.map((b, i) => {
+        const ext = list[i].ext || 'jpg';
+        return new File([b], `pizzabar-${day}-${i + 1}.${ext}`, { type: mime[ext] || b.type });
+      });
     }
     const files = state.feedbackBlobs;
     if (navigator.canShare?.({ files })) {
@@ -3859,7 +3868,7 @@ async function savePhotosToPhone() {
       } catch (err) {
         if (err.name === 'NotAllowedError') {
           btn.disabled = false;
-          btn.textContent = `📲 התמונות מוכנות – לחצו לשמירה (${files.length})`;
+          btn.textContent = `📲 הקבצים מוכנים – לחצו לשמירה (${files.length})`;
           return;
         }
         if (err.name !== 'AbortError') throw err;
@@ -3875,13 +3884,13 @@ async function savePhotosToPhone() {
         setTimeout(() => URL.revokeObjectURL(a.href), 4000);
         await new Promise((r) => setTimeout(r, 300));
       }
-      toast(`${files.length} תמונות הורדו`);
+      toast(`${files.length} קבצים הורדו`);
     }
     btn.disabled = false;
-    btn.textContent = '📲 שמירת כל התמונות לטלפון';
+    btn.textContent = '📲 שמירת הכול לטלפון';
   } catch (err) {
     btn.disabled = false;
-    btn.textContent = '📲 שמירת כל התמונות לטלפון';
+    btn.textContent = '📲 שמירת הכול לטלפון';
     toast('השמירה נכשלה: ' + err.message, 'error');
   }
 }
@@ -3947,7 +3956,22 @@ async function renderFeedback() {
   state.feedbackPhotos = allPhotos;
   state.feedbackBlobs = null;
   const thumbs = (list) =>
-    `<div class="fb-photos">${list.map((ph) => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img src="${esc(ph.url)}" alt="" loading="lazy"></a>`).join('')}</div>`;
+    `<div class="fb-photos">${list
+      .map(
+        (ph) =>
+          `<a href="${esc(ph.url)}" target="_blank" rel="noopener">${
+            ph.video
+              ? `<video src="${esc(ph.url)}#t=0.1" muted playsinline preload="metadata"></video><span class="fb-play">▶</span>`
+              : `<img src="${esc(ph.url)}" alt="" loading="lazy">`
+          }</a>`
+      )
+      .join('')}</div>`;
+  const nVideos = allPhotos.filter((x) => x.video).length;
+  const nImages = allPhotos.length - nVideos;
+  const mediaTitle = [
+    nImages ? (nImages === 1 ? 'תמונה אחת' : `${nImages} תמונות`) : '',
+    nVideos ? (nVideos === 1 ? 'סרטון אחד' : `${nVideos} סרטונים`) : '',
+  ].filter(Boolean).join(' · ');
   const instructor = state.settings.feedback?.instructor || '';
   const qText = (t) => esc(fillInstructor(t, instructor));
   const overall = sum.ratings.find((r) => r.id === 'overall');
@@ -4049,10 +4073,12 @@ async function renderFeedback() {
           ${
             allPhotos.length
               ? `<section class="card fb-gallery">
-                  <div class="fb-gallery-head"><h2>📷 תמונות (${allPhotos.length})</h2>
-                    <button class="btn primary" id="fb-save-photos">📲 שמירת כל התמונות לטלפון</button></div>
-                  <p class="hint">לחיצה על תמונה פותחת אותה בגודל מלא (בטלפון: לחיצה ארוכה ← "שמירה בתמונות").</p>
+                  <div class="fb-gallery-head"><h2>📷 ${mediaTitle}</h2>
+                    <button class="btn primary" id="fb-save-photos">📲 שמירת הכול לטלפון</button></div>
+                  <p class="hint">לחיצה על קובץ פותחת אותו בגודל מלא. בטלפון, "שמירת הכול" פותח את חלון השיתוף ← "שמירת תמונות/סרטונים".</p>
                   ${thumbs(allPhotos)}
+                  <p class="hint fb-space">💾 הנפח החינמי הוא 1GB (סרטונים תופסים הרבה). אחרי ששמרתם לטלפון אפשר לפנות מקום:
+                    <button class="btn small ghost danger" id="fb-del-media">🗑 מחיקת הקבצים שמוצגים כאן</button> (התשובות נשארות)</p>
                 </section>`
               : ''
           }
@@ -4062,6 +4088,16 @@ async function renderFeedback() {
     }`;
 
   $('#fb-save-photos')?.addEventListener('click', savePhotosToPhone);
+  $('#fb-del-media')?.addEventListener('click', async () => {
+    if (!confirm(`למחוק ${allPhotos.length} קבצים מהשרת? ודאו שכבר שמרתם אותם בטלפון. התשובות עצמן נשארות.`)) return;
+    try {
+      await state.store.deleteFeedbackMedia(allPhotos.map((x) => x.path));
+      toast('הקבצים נמחקו');
+      renderFeedback();
+    } catch (err) {
+      toast('המחיקה נכשלה: ' + err.message, 'error');
+    }
+  });
   $('#fb-filter')?.addEventListener('change', (e) => {
     state.feedbackFilter = e.target.value;
     renderFeedback();
@@ -4069,7 +4105,7 @@ async function renderFeedback() {
   $('#fb-body').addEventListener('click', async (e) => {
     const del = e.target.closest('[data-fb-del]');
     if (!del) return;
-    if (!confirm('למחוק את המשוב הזה (כולל התמונות שלו)? לא ניתן לבטל.')) return;
+    if (!confirm('למחוק את המשוב הזה (כולל התמונות והסרטונים שלו)? לא ניתן לבטל.')) return;
     try {
       await state.store.deleteFeedback(Number(del.dataset.fbDel), del.dataset.fbKind);
       toast('המשוב נמחק');

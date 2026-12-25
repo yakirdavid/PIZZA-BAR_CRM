@@ -529,21 +529,31 @@ class SupabaseStore {
     await Promise.all(
       withPhotos.map(async (r) => {
         const prefix = `${this.ownerId}/${r.kind}/${r.id}`;
-        const { data, error } = await bucket.list(prefix, { limit: 20 });
+        const { data, error } = await bucket.list(prefix, { limit: 100 });
         if (error || !data?.length) return;
-        const paths = data.filter((f) => f.name.endsWith('.jpg')).map((f) => `${prefix}/${f.name}`).sort();
+        const paths = data.filter((f) => /\.(jpg|mp4|mov|webm)$/.test(f.name)).map((f) => `${prefix}/${f.name}`).sort();
         if (!paths.length) return;
         const { data: signed } = await bucket.createSignedUrls(paths, 3600);
-        out[r.id] = (signed || []).filter((s) => s.signedUrl).map((s) => ({ path: s.path, url: s.signedUrl }));
+        out[r.id] = (signed || [])
+          .filter((s) => s.signedUrl)
+          .map((s) => ({ path: s.path, url: s.signedUrl, video: !s.path.endsWith('.jpg'), ext: s.path.split('.').pop() }));
       })
     );
     return out;
+  }
+  // מחיקת הקבצים בלבד (אחרי ששמרו אותם בטלפון) – כדי לפנות נפח. התשובות נשארות.
+  async deleteFeedbackMedia(paths) {
+    const bucket = this.sb.storage.from('pb-feedback');
+    for (let i = 0; i < paths.length; i += 100) {
+      const { error } = await bucket.remove(paths.slice(i, i + 100));
+      if (error) throw new Error(error.message);
+    }
   }
   async deleteFeedback(id, kind) {
     if (kind) {
       const bucket = this.sb.storage.from('pb-feedback');
       const prefix = `${this.ownerId}/${kind}/${id}`;
-      const { data } = await bucket.list(prefix, { limit: 20 });
+      const { data } = await bucket.list(prefix, { limit: 100 });
       if (data?.length) await bucket.remove(data.map((f) => `${prefix}/${f.name}`));
     }
     const { data, error } = await this.sb.from('pb_feedback').delete().eq('id', id).select('id');

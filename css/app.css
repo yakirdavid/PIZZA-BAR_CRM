@@ -530,3 +530,8 @@ small.by { display: block; color: var(--muted); font-size: 11.5px; font-weight: 
 .fb-gallery { margin-bottom: 14px; }
 .fb-gallery-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .fb-gallery-head h2 { margin: 0; }
+
+.fb-photos a { position: relative; }
+.fb-photos video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fb-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 24px; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
+.fb-space { margin-top: 10px; }

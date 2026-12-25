@@ -33,7 +33,9 @@ async function rpc(fn, body) {
   return data;
 }
 
-const MAX_PHOTOS = 10;
+const MAX_PHOTOS = 30; // תמונות וסרטונים יחד, בכל שאלון
+const MAX_VIDEO_MB = 50; // מגבלת הקובץ בתוכנית החינמית של Supabase
+const VIDEO_EXT = { 'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm' };
 
 // הקטנת תמונה ל-1920 פיקסלים לכל היותר, JPEG
 async function shrink(file) {
@@ -56,18 +58,20 @@ async function shrink(file) {
   }
 }
 
-async function uploadPhoto(path, blob) {
-  const res = await fetch(`${supabaseConfig.url}/storage/v1/object/pb-feedback/${path}`, {
-    method: 'POST',
-    headers: {
-      apikey: supabaseConfig.anonKey,
-      Authorization: `Bearer ${supabaseConfig.anonKey}`,
-      'Content-Type': 'image/jpeg',
-      'x-upsert': 'false',
-    },
-    body: blob,
+// העלאה עם אחוזי התקדמות (סרטונים לוקחים זמן)
+function uploadFile(path, blob, type, onProgress) {
+  return new Promise((ok, fail) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `${supabaseConfig.url}/storage/v1/object/pb-feedback/${path}`);
+    x.setRequestHeader('apikey', supabaseConfig.anonKey);
+    x.setRequestHeader('Authorization', `Bearer ${supabaseConfig.anonKey}`);
+    x.setRequestHeader('Content-Type', type);
+    x.setRequestHeader('x-upsert', 'false');
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress?.(e.loaded / e.total);
+    x.onload = () => (x.status < 300 ? ok() : fail(new Error(`upload ${x.status}`)));
+    x.onerror = () => fail(new Error('network'));
+    x.send(blob);
   });
-  if (!res.ok) throw new Error(`upload ${res.status}`);
 }
 
 function message(title, html) {
@@ -132,10 +136,11 @@ function render() {
           .join('')}
       </section>
       <section class="card">
-        <h2>📷 תמונות ${kind === 'workshop' ? 'מהסדנה' : 'מהאירוע'} <small>(רשות, עד ${MAX_PHOTOS})</small></h2>
-        <p class="hint">צילמתם? נשמח לקבל את התמונות!</p>
+        <h2>📷 תמונות וסרטונים ${kind === 'workshop' ? 'מהסדנה' : 'מהאירוע'} <small>(רשות, עד ${MAX_PHOTOS} קבצים)</small></h2>
+        <p class="hint">צילמתם? נשמח לקבל! אפשר לבחור הרבה קבצים בבת אחת. סרטון – עד ${MAX_VIDEO_MB}MB (בערך דקה).</p>
         <div class="ph-grid" id="ph-grid"></div>
-        <label class="btn ghost ph-add" id="ph-add">➕ הוספת תמונות<input type="file" id="ph-input" accept="image/*" multiple hidden></label>
+        <div class="ph-count" id="ph-count"></div>
+        <label class="btn ghost ph-add" id="ph-add">➕ הוספת תמונות וסרטונים<input type="file" id="ph-input" accept="image/*,video/*" multiple hidden></label>
       </section>
       <section class="card">
         <h2>שם <small>(רשות – אפשר להשאיר ריק ולשלוח בלי שם)</small></h2>
@@ -150,22 +155,42 @@ function render() {
   const photos = [];
   const drawPhotos = () => {
     $('#ph-grid').innerHTML = photos
-      .map((p, i) => `<div class="ph"><img src="${p.url}" alt=""><button type="button" data-ph-del="${i}" aria-label="הסרה">✕</button></div>`)
+      .map(
+        (p, i) => `<div class="ph">${
+          p.video ? `<video src="${p.url}#t=0.1" muted playsinline preload="metadata"></video><span class="ph-play">▶</span>` : `<img src="${p.url}" alt="">`
+        }<button type="button" data-ph-del="${i}" aria-label="הסרה">✕</button></div>`
+      )
       .join('');
+    $('#ph-count').textContent = photos.length ? `${photos.length} מתוך ${MAX_PHOTOS} קבצים` : '';
     $('#ph-add').hidden = photos.length >= MAX_PHOTOS;
   };
   $('#ph-input').addEventListener('change', async (e) => {
-    const files = [...e.target.files].slice(0, MAX_PHOTOS - photos.length);
+    const all = [...e.target.files];
     e.target.value = '';
-    for (const file of files) {
+    const room = MAX_PHOTOS - photos.length;
+    const notes = [];
+    if (all.length > room) notes.push(`אפשר לצרף עד ${MAX_PHOTOS} קבצים – נוספו ${room} הראשונים.`);
+    const label = $('#ph-add');
+    let done = 0;
+    for (const file of all.slice(0, room)) {
+      label.firstChild.textContent = `מכין ${++done}/${Math.min(all.length, room)}…`;
+      if (file.type.startsWith('video/')) {
+        const ext = VIDEO_EXT[file.type];
+        if (!ext) notes.push(`"${file.name}": סוג הסרטון לא נתמך.`);
+        else if (file.size > MAX_VIDEO_MB * 1024 * 1024) notes.push(`"${file.name}": הסרטון גדול מ-${MAX_VIDEO_MB}MB. אפשר לקצר אותו בטלפון ולנסות שוב.`);
+        else photos.push({ blob: file, url: URL.createObjectURL(file), video: true, type: file.type, ext });
+        continue;
+      }
       try {
         const blob = await shrink(file);
-        photos.push({ blob, url: URL.createObjectURL(blob) });
+        photos.push({ blob, url: URL.createObjectURL(blob), type: 'image/jpeg', ext: 'jpg' });
       } catch {
-        alert('לא הצלחנו לקרוא את אחת התמונות.');
+        notes.push(`"${file.name}": לא הצלחנו לקרוא את התמונה.`);
       }
     }
+    label.firstChild.textContent = '➕ הוספת תמונות וסרטונים';
     drawPhotos();
+    if (notes.length) alert(notes.join('\n'));
   });
   $('#ph-grid').addEventListener('click', (e) => {
     const b = e.target.closest('[data-ph-del]');
@@ -230,9 +255,12 @@ function render() {
       const id = await rpc('pb_submit_feedback', { owner, kind, ref, label, answers });
       let failed = 0;
       for (let i = 0; i < photos.length; i++) {
-        btn.textContent = `מעלה תמונות ${i + 1}/${photos.length}…`;
+        const ph = photos[i];
+        const name = `${String(i + 1).padStart(2, '0')}-${Math.random().toString(36).slice(2, 8)}.${ph.ext}`;
+        const show = (f) => (btn.textContent = `מעלה ${i + 1}/${photos.length}${ph.video ? ` (סרטון ${Math.round(f * 100)}%)` : ''}…`);
+        show(0);
         try {
-          await uploadPhoto(`${owner}/${kind}/${id}/${i + 1}-${Math.random().toString(36).slice(2, 8)}.jpg`, photos[i].blob);
+          await uploadFile(`${owner}/${kind}/${id}/${name}`, ph.blob, ph.type, show);
         } catch {
           failed++;
         }
@@ -240,7 +268,7 @@ function render() {
       message(
         'תודה רבה! 🙏',
         `<p>המשוב התקבל ויעזור לנו להשתפר.</p>${
-          failed ? `<p>⚠️ ${failed} מהתמונות לא עלו. אפשר לשלוח אותן לנו בוואטסאפ.</p>` : photos.length ? '<p>התמונות התקבלו – תודה!</p>' : ''
+          failed ? `<p>⚠️ ${failed} מהקבצים לא עלו. אפשר לשלוח אותם לנו בוואטסאפ.</p>` : photos.length ? '<p>הקבצים התקבלו – תודה!</p>' : ''
         }<p class="big">🍕🔥</p>`
       );
     } catch (err) {

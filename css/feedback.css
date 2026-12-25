@@ -33,3 +33,8 @@ textarea, input:not([type=checkbox]) { width: 100%; font: inherit; border: 1px s
 .ph-add { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-weight: 700; border: 1px dashed var(--accent); color: var(--accent-dark); background: #fdf6f1; border-radius: 12px; padding: 10px 16px; cursor: pointer; }
 .ph-add[hidden] { display: none; }
 .hint { color: var(--muted); font-size: 14px; margin: 0 0 4px; }
+
+.ph video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 26px; text-shadow: 0 1px 6px rgba(0,0,0,.6); pointer-events: none; }
+.ph-count { font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.ph-count:empty { display: none; }
