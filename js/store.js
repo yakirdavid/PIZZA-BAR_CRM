@@ -521,10 +521,44 @@ class SupabaseStore {
       if (data.length < 1000) return out;
     }
   }
-  async deleteFeedback(id) {
+  // תמונות המשובים: רשימה + קישורים זמניים (שעה) לצפייה והורדה
+  async listFeedbackPhotos(rows) {
+    const bucket = this.sb.storage.from('pb-feedback');
+    const out = {};
+    const withPhotos = rows.filter((r) => Number(r.data?.photos) > 0);
+    await Promise.all(
+      withPhotos.map(async (r) => {
+        const prefix = `${this.ownerId}/${r.kind}/${r.id}`;
+        const { data, error } = await bucket.list(prefix, { limit: 20 });
+        if (error || !data?.length) return;
+        const paths = data.filter((f) => f.name.endsWith('.jpg')).map((f) => `${prefix}/${f.name}`).sort();
+        if (!paths.length) return;
+        const { data: signed } = await bucket.createSignedUrls(paths, 3600);
+        out[r.id] = (signed || []).filter((s) => s.signedUrl).map((s) => ({ path: s.path, url: s.signedUrl }));
+      })
+    );
+    return out;
+  }
+  async deleteFeedback(id, kind) {
+    if (kind) {
+      const bucket = this.sb.storage.from('pb-feedback');
+      const prefix = `${this.ownerId}/${kind}/${id}`;
+      const { data } = await bucket.list(prefix, { limit: 20 });
+      if (data?.length) await bucket.remove(data.map((f) => `${prefix}/${f.name}`));
+    }
     const { data, error } = await this.sb.from('pb_feedback').delete().eq('id', id).select('id');
     if (error) throw new Error(error.message);
     if (!data?.length) throw storeError('not-deleted', 'המחיקה נחסמה במסד הנתונים');
+  }
+  // הגדרות פרטיות של בעל החשבון (שותפים לא רואים): ערוץ ההתראות של הסדנאות
+  async getPrivate() {
+    const { data, error } = await this.sb.from('pb_private').select('workshop_topic').maybeSingle();
+    if (error) throw storeError(/pb_private|PGRST205|42P01/.test(`${error.code} ${error.message}`) ? 'no-table' : 'error', error.message);
+    return data || {};
+  }
+  async savePrivate(fields) {
+    const { error } = await this.sb.from('pb_private').upsert({ user_id: this.user.id, ...fields }, { onConflict: 'user_id' });
+    if (error) throw new Error(error.message);
   }
   // התראת בדיקה – באותה דרך כמו טופס אמיתי (ראו pb_notify ב-supabase-forms.sql)
   async testNotify() {

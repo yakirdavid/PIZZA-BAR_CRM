@@ -3580,8 +3580,10 @@ async function renderSettings() {
       <button class="btn" id="bk-export">⬇ הורדת גיבוי מלא</button>
       <label class="btn ghost">⬆ שחזור מגיבוי<input type="file" accept=".json,application/json" id="bk-import" hidden></label>
     </section>
-    <section class="card team" id="team-card"></section>`;
+    <section class="card team" id="team-card"></section>
+    <section class="card" id="private-card" hidden></section>`;
   renderTeamCard();
+  renderPrivateCard();
 
   draw();
   const form = $('#set-form');
@@ -3837,14 +3839,65 @@ function sendEventFeedback(q) {
   return openWaDialog({ title: `⭐ שאלון משוב – ${q.customer?.name || ''}`, customer: q.customer, makePdf: null, message: () => msg });
 }
 
+// שמירת כל התמונות בטלפון: בטלפון – חלון השיתוף ("שמירת X תמונות"), במחשב – הורדה של כל קובץ
+async function savePhotosToPhone() {
+  const btn = $('#fb-save-photos');
+  const list = state.feedbackPhotos || [];
+  if (!list.length) return;
+  try {
+    if (!state.feedbackBlobs) {
+      btn.disabled = true;
+      btn.textContent = `מכין ${list.length} תמונות…`;
+      const blobs = await Promise.all(list.map((ph) => fetch(ph.url).then((r) => (r.ok ? r.blob() : Promise.reject(new Error(r.status))))));
+      const day = today();
+      state.feedbackBlobs = blobs.map((b, i) => new File([b], `pizzabar-${day}-${i + 1}.jpg`, { type: 'image/jpeg' }));
+    }
+    const files = state.feedbackBlobs;
+    if (navigator.canShare?.({ files })) {
+      try {
+        await navigator.share({ files });
+      } catch (err) {
+        if (err.name === 'NotAllowedError') {
+          btn.disabled = false;
+          btn.textContent = `📲 התמונות מוכנות – לחצו לשמירה (${files.length})`;
+          return;
+        }
+        if (err.name !== 'AbortError') throw err;
+      }
+    } else {
+      for (const f of files) {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(f);
+        a.download = f.name;
+        document.body.append(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      toast(`${files.length} תמונות הורדו`);
+    }
+    btn.disabled = false;
+    btn.textContent = '📲 שמירת כל התמונות לטלפון';
+  } catch (err) {
+    btn.disabled = false;
+    btn.textContent = '📲 שמירת כל התמונות לטלפון';
+    toast('השמירה נכשלה: ' + err.message, 'error');
+  }
+}
+
 const starsText = (n) => (n ? '★'.repeat(n) + '☆'.repeat(5 - n) : '—');
 
 async function renderFeedback() {
-  const tab = (state.feedbackTab ||= 'workshop');
+  // סדנאות – רק לבעל החשבון. שותף בצוות רואה רק אירועים (וגם במסד הנתונים הוא לא יכול לקרוא אותן)
+  const kinds = state.store.isMember ? ['event'] : Object.keys(FEEDBACK);
+  if (!kinds.includes(state.feedbackTab)) state.feedbackTab = kinds[0];
+  const tab = state.feedbackTab;
   $('#main').innerHTML = `
     <div class="page-head"><h1>משובים</h1></div>
     <div class="fb-tabs" id="fb-tabs">
       ${Object.entries(FEEDBACK)
+        .filter(([k]) => kinds.includes(k))
         .map(([k, d]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${d.icon} ${d.name} <span class="fb-count" data-count="${k}"></span></button>`)
         .join('')}
     </div>
@@ -3863,7 +3916,9 @@ async function renderFeedback() {
   let rows;
   try {
     rows = state.feedbackRows = await state.store.listFeedback();
+    if (!$('#fb-body')) return; // עברו לדף אחר בזמן הטעינה
   } catch (err) {
+    if (!$('#fb-body')) return;
     $('#fb-body').innerHTML =
       err.code === 'no-table'
         ? '<div class="empty"><p>כדי לקבל משובים צריך להריץ פעם אחת את הקובץ <b>supabase-feedback.sql</b> ב-Supabase (SQL Editor). ההסבר ב-README.</p></div>'
@@ -3881,6 +3936,18 @@ async function renderFeedback() {
   const filter = labels.includes(state.feedbackFilter) ? state.feedbackFilter : '';
   const shown = filter ? mine.filter((r) => r.label === filter) : mine;
   const sum = summarize(tab, shown);
+  let photos = {};
+  try {
+    photos = await state.store.listFeedbackPhotos(shown);
+  } catch {
+    photos = {};
+  }
+  if (!$('#fb-body')) return;
+  const allPhotos = shown.flatMap((r) => (photos[r.id] || []).map((ph) => ({ ...ph, who: r.data?.name || '' })));
+  state.feedbackPhotos = allPhotos;
+  state.feedbackBlobs = null;
+  const thumbs = (list) =>
+    `<div class="fb-photos">${list.map((ph) => `<a href="${esc(ph.url)}" target="_blank" rel="noopener"><img src="${esc(ph.url)}" alt="" loading="lazy"></a>`).join('')}</div>`;
   const instructor = state.settings.feedback?.instructor || '';
   const qText = (t) => esc(fillInstructor(t, instructor));
   const overall = sum.ratings.find((r) => r.id === 'overall');
@@ -3923,12 +3990,12 @@ async function renderFeedback() {
       const q = tab === 'event' && r.ref ? state.quotes.find((x) => x.id === r.ref) : null;
       return `<article class="card fb-answer">
         <div class="fb-answer-head">
-          <div><b>${esc(a.name || 'אנונימי')}</b>${a.phone ? ` · <a href="tel:${esc(normPhone(a.phone))}" dir="ltr">${esc(a.phone)}</a>` : ''}
+          <div><b>${esc(a.name || 'אנונימי')}</b>
             ${a.publish ? '<span class="pill ok">אפשר לפרסם</span>' : ''}
             <div class="hint">${esc(new Date(r.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}${r.label ? ` · ${esc(r.label)}` : ''}${
               q ? ` · <a href="#/view/${q.id}">הצעה ${esc(q.number)}</a>` : ''
             }</div></div>
-          <button class="icon danger" data-fb-del="${r.id}" title="מחיקה">🗑</button>
+          <button class="icon danger" data-fb-del="${r.id}" data-fb-kind="${r.kind}" title="מחיקה">🗑</button>
         </div>
         <div class="fb-answer-ratings">
           ${def.ratings
@@ -3942,6 +4009,7 @@ async function renderFeedback() {
             .join('')}
         </div>
         ${opens.map((o) => `<div class="fb-open"><span>${qText(o.q)}</span><p>${esc(a.open[o.id])}</p></div>`).join('')}
+        ${photos[r.id]?.length ? thumbs(photos[r.id]) : ''}
       </article>`;
     })
     .join('');
@@ -3978,11 +4046,22 @@ async function renderFeedback() {
               .join('')}
             <p class="hint">מדד המלצה: אחוז הממליצים (9–10) פחות אחוז המסתייגים (0–6). מעל 50 – מצוין.</p>
           </section>
+          ${
+            allPhotos.length
+              ? `<section class="card fb-gallery">
+                  <div class="fb-gallery-head"><h2>📷 תמונות (${allPhotos.length})</h2>
+                    <button class="btn primary" id="fb-save-photos">📲 שמירת כל התמונות לטלפון</button></div>
+                  <p class="hint">לחיצה על תמונה פותחת אותה בגודל מלא (בטלפון: לחיצה ארוכה ← "שמירה בתמונות").</p>
+                  ${thumbs(allPhotos)}
+                </section>`
+              : ''
+          }
           <h2 class="fb-list-title">התשובות</h2>
           ${answerList}`
         : `<div class="empty"><p>עדיין אין משובים על ${def.name === 'סדנאות' ? 'סדנאות' : 'אירועים'}. שלחו את השאלון מהריבוע למעלה.</p></div>`
     }`;
 
+  $('#fb-save-photos')?.addEventListener('click', savePhotosToPhone);
   $('#fb-filter')?.addEventListener('change', (e) => {
     state.feedbackFilter = e.target.value;
     renderFeedback();
@@ -3990,9 +4069,9 @@ async function renderFeedback() {
   $('#fb-body').addEventListener('click', async (e) => {
     const del = e.target.closest('[data-fb-del]');
     if (!del) return;
-    if (!confirm('למחוק את המשוב הזה? לא ניתן לבטל.')) return;
+    if (!confirm('למחוק את המשוב הזה (כולל התמונות שלו)? לא ניתן לבטל.')) return;
     try {
-      await state.store.deleteFeedback(Number(del.dataset.fbDel));
+      await state.store.deleteFeedback(Number(del.dataset.fbDel), del.dataset.fbKind);
       toast('המשוב נמחק');
       renderFeedback();
     } catch (err) {
@@ -4042,6 +4121,53 @@ function showSignedIn(user) {
   }
   tag.textContent = `👤 ${user.email.split('@')[0]}`;
   tag.title = btn.title;
+}
+
+// ערוץ התראות פרטי לסדנאות – נשמר בטבלה שרק בעל החשבון קורא (שותפים לא רואים אותו, גם לא בהגדרות)
+async function renderPrivateCard() {
+  const card = $('#private-card');
+  if (!card || state.store.mode !== 'cloud' || state.store.isMember || !state.store.getPrivate) return;
+  let topic = '';
+  try {
+    topic = (await state.store.getPrivate()).workshop_topic || '';
+  } catch (err) {
+    if (err.code !== 'no-table' || !card.isConnected) return;
+    card.hidden = false;
+    card.innerHTML = '<h2>🔒 התראות על משובי סדנאות</h2><p class="hint">כדי להפעיל צריך להריץ את supabase-feedback.sql ב-Supabase.</p>';
+    return;
+  }
+  if (!card.isConnected) return; // עברו לדף אחר בזמן הטעינה
+  card.hidden = false;
+  card.innerHTML = `
+    <h2>🔒 התראות על משובי סדנאות (רק אתה)</h2>
+    <p class="hint">משובי סדנאות גלויים רק לך. כדי שגם ההתראות עליהם יגיעו רק אליך, צרו כאן ערוץ ntfy נפרד, העתיקו אותו והירשמו אליו באפליקציה (כמו בערוץ הרגיל). שותפים בצוות לא רואים את השם הזה.</p>
+    <p class="hint">בלי ערוץ פרטי, לערוץ הרגיל תגיע רק הודעה כללית: "התקבל משוב חדש על סדנה", בלי פרטים.</p>
+    <div class="ntfy-row">
+      <label class="field"><span>ערוץ פרטי לסדנאות</span><input id="pv-topic" dir="ltr" value="${esc(topic)}" placeholder="pizzabar-…"></label>
+      <button type="button" class="btn small ghost" id="pv-gen">🎲 יצירת שם ערוץ</button>
+      <button type="button" class="btn small ghost" id="pv-copy">📋 העתקה</button>
+    </div>
+    <button class="btn primary" id="pv-save">שמירת הערוץ הפרטי</button>`;
+  $('#pv-gen').addEventListener('click', () => {
+    if ($('#pv-topic').value && !confirm('להחליף את שם הערוץ? יהיה צריך להירשם מחדש באפליקציה.')) return;
+    const rnd = Array.from(crypto.getRandomValues(new Uint8Array(12)), (x) => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join('');
+    $('#pv-topic').value = `pizzabar-${rnd}`;
+  });
+  $('#pv-copy').addEventListener('click', () => {
+    const t = $('#pv-topic').value.trim();
+    if (!t) return toast('קודם יוצרים שם ערוץ', 'error');
+    navigator.clipboard?.writeText(t).then(() => toast('הועתק – מדביקים באפליקציית ntfy'), () => toast(t));
+  });
+  $('#pv-save').addEventListener('click', async () => {
+    const t = $('#pv-topic').value.trim();
+    if (t && !/^[A-Za-z0-9_-]{8,64}$/.test(t)) return toast('שם ערוץ: אותיות באנגלית, ספרות, מקף – לפחות 8 תווים', 'error');
+    try {
+      await state.store.savePrivate({ workshop_topic: t || null });
+      toast(t ? 'הערוץ הפרטי נשמר' : 'הערוץ הפרטי הוסר');
+    } catch (err) {
+      toast('השמירה נכשלה: ' + err.message, 'error');
+    }
+  });
 }
 
 async function renderTeamCard() {

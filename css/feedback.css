@@ -24,3 +24,12 @@ textarea, input:not([type=checkbox]) { width: 100%; font: inherit; border: 1px s
 .bar .btn { width: 100%; }
 .big { font-size: 40px; margin: 6px 0 0; }
 @media (max-width: 380px) { .nps button { padding: 7px 0; font-size: 14px; } }
+
+.ph-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0; }
+.ph-grid:empty { display: none; }
+.ph { position: relative; aspect-ratio: 1; border-radius: 10px; overflow: hidden; background: #eee; }
+.ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ph button { position: absolute; top: 4px; left: 4px; width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(0,0,0,.6); color: #fff; font-size: 14px; cursor: pointer; }
+.ph-add { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-weight: 700; border: 1px dashed var(--accent); color: var(--accent-dark); background: #fdf6f1; border-radius: 12px; padding: 10px 16px; cursor: pointer; }
+.ph-add[hidden] { display: none; }
+.hint { color: var(--muted); font-size: 14px; margin: 0 0 4px; }

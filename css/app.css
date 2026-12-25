@@ -522,3 +522,11 @@ small.by { display: block; color: var(--muted); font-size: 11.5px; font-weight: 
   body.menu-open .nav { display: flex; }
   .nav a { padding: 12px 14px; font-size: 17px; border-radius: 10px; }
 }
+
+/* תמונות משובים */
+.fb-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 6px; margin-top: 8px; }
+.fb-photos a { display: block; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: #eee; }
+.fb-photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fb-gallery { margin-bottom: 14px; }
+.fb-gallery-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.fb-gallery-head h2 { margin: 0; }

@@ -33,6 +33,43 @@ async function rpc(fn, body) {
   return data;
 }
 
+const MAX_PHOTOS = 10;
+
+// הקטנת תמונה ל-1920 פיקסלים לכל היותר, JPEG
+async function shrink(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((ok, fail) => {
+      const im = new Image();
+      im.onload = () => ok(im);
+      im.onerror = fail;
+      im.src = url;
+    });
+    const scale = Math.min(1, 1920 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * scale);
+    c.height = Math.round(img.naturalHeight * scale);
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    return await new Promise((ok, fail) => c.toBlob((b) => (b ? ok(b) : fail(new Error('jpeg'))), 'image/jpeg', 0.85));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function uploadPhoto(path, blob) {
+  const res = await fetch(`${supabaseConfig.url}/storage/v1/object/pb-feedback/${path}`, {
+    method: 'POST',
+    headers: {
+      apikey: supabaseConfig.anonKey,
+      Authorization: `Bearer ${supabaseConfig.anonKey}`,
+      'Content-Type': 'image/jpeg',
+      'x-upsert': 'false',
+    },
+    body: blob,
+  });
+  if (!res.ok) throw new Error(`upload ${res.status}`);
+}
+
 function message(title, html) {
   app.innerHTML = `<section class="card center"><h1>${esc(title)}</h1>${html}</section>`;
 }
@@ -95,15 +132,48 @@ function render() {
           .join('')}
       </section>
       <section class="card">
-        <h2>פרטים <small>(רשות – אפשר להשאיר ריק ולשלוח בלי שם)</small></h2>
-        <label class="fb-q"><span class="fb-label">שם</span><input id="fb-name" maxlength="40" autocomplete="name"></label>
-        <label class="fb-q"><span class="fb-label">טלפון</span><input id="fb-phone" type="tel" dir="ltr" maxlength="20" autocomplete="tel"></label>
+        <h2>📷 תמונות ${kind === 'workshop' ? 'מהסדנה' : 'מהאירוע'} <small>(רשות, עד ${MAX_PHOTOS})</small></h2>
+        <p class="hint">צילמתם? נשמח לקבל את התמונות!</p>
+        <div class="ph-grid" id="ph-grid"></div>
+        <label class="btn ghost ph-add" id="ph-add">➕ הוספת תמונות<input type="file" id="ph-input" accept="image/*" multiple hidden></label>
+      </section>
+      <section class="card">
+        <h2>שם <small>(רשות – אפשר להשאיר ריק ולשלוח בלי שם)</small></h2>
+        <label class="fb-q"><input id="fb-name" maxlength="40" autocomplete="name" placeholder="השם שלך"></label>
         <label class="check"><input type="checkbox" id="fb-publish"> אפשר לפרסם את המשוב שלי (עם השם הפרטי בלבד)</label>
       </section>
       <div class="bar"><button type="submit" class="btn" id="fb-send">שליחת המשוב</button></div>
     </form>`;
 
   const form = $('#fb');
+  // תמונות: מוקטנות בטלפון לפני ההעלאה (מהיר וחוסך נפח)
+  const photos = [];
+  const drawPhotos = () => {
+    $('#ph-grid').innerHTML = photos
+      .map((p, i) => `<div class="ph"><img src="${p.url}" alt=""><button type="button" data-ph-del="${i}" aria-label="הסרה">✕</button></div>`)
+      .join('');
+    $('#ph-add').hidden = photos.length >= MAX_PHOTOS;
+  };
+  $('#ph-input').addEventListener('change', async (e) => {
+    const files = [...e.target.files].slice(0, MAX_PHOTOS - photos.length);
+    e.target.value = '';
+    for (const file of files) {
+      try {
+        const blob = await shrink(file);
+        photos.push({ blob, url: URL.createObjectURL(blob) });
+      } catch {
+        alert('לא הצלחנו לקרוא את אחת התמונות.');
+      }
+    }
+    drawPhotos();
+  });
+  $('#ph-grid').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ph-del]');
+    if (!b) return;
+    const [p] = photos.splice(Number(b.dataset.phDel), 1);
+    URL.revokeObjectURL(p.url);
+    drawPhotos();
+  });
   // דירוג בכוכבים: לחיצה על כוכב בוחרת אותו ואת כל מה שלפניו; לחיצה שוב על אותו כוכב מבטלת
   form.addEventListener('click', (e) => {
     const b = e.target.closest('button[data-v]');
@@ -150,15 +220,29 @@ function render() {
       choices,
       open,
       name: $('#fb-name').value.trim().slice(0, 40),
-      phone: $('#fb-phone').value.trim().slice(0, 20),
       publish: $('#fb-publish').checked,
+      photos: photos.length,
     };
     const btn = $('#fb-send');
     btn.disabled = true;
     btn.textContent = 'שולח…';
     try {
-      await rpc('pb_submit_feedback', { owner, kind, ref, label, answers });
-      message('תודה רבה! 🙏', `<p>המשוב התקבל ויעזור לנו להשתפר.</p><p class="big">🍕🔥</p>`);
+      const id = await rpc('pb_submit_feedback', { owner, kind, ref, label, answers });
+      let failed = 0;
+      for (let i = 0; i < photos.length; i++) {
+        btn.textContent = `מעלה תמונות ${i + 1}/${photos.length}…`;
+        try {
+          await uploadPhoto(`${owner}/${kind}/${id}/${i + 1}-${Math.random().toString(36).slice(2, 8)}.jpg`, photos[i].blob);
+        } catch {
+          failed++;
+        }
+      }
+      message(
+        'תודה רבה! 🙏',
+        `<p>המשוב התקבל ויעזור לנו להשתפר.</p>${
+          failed ? `<p>⚠️ ${failed} מהתמונות לא עלו. אפשר לשלוח אותן לנו בוואטסאפ.</p>` : photos.length ? '<p>התמונות התקבלו – תודה!</p>' : ''
+        }<p class="big">🍕🔥</p>`
+      );
     } catch (err) {
       btn.disabled = false;
       btn.textContent = 'שליחת המשוב';
