@@ -1,6 +1,6 @@
 import { createStore, isCloud } from './store.js';
 import { parseRequest } from './parse-request.js';
-import { FEEDBACK, fillInstructor, summarize } from './feedback-questions.js';
+import { FEEDBACK, fillInstructor, summarize, compareGroups } from './feedback-questions.js';
 import { DEFAULT_SETTINGS, STATUSES, APPROVED_STATUSES, isApproved, clone, withDefaults } from './defaults.js';
 import { calcQuote, formatILS, formatGuests, formatDuration, fillTerms, pricingModeOf } from './pricing.js';
 import {
@@ -4048,6 +4048,30 @@ async function renderFeedback() {
         : ''
     }
     ${
+      !filter && labels.length > 1
+        ? (() => {
+            const groups = compareGroups(tab, mine);
+            const best = Math.max(...groups.map((g) => g.overall ?? 0));
+            const isBest = (g) => g.overall != null && g.overall === best;
+            return `<section class="card fb-compare">
+              <h2>📊 השוואה בין ה${def.name}</h2>
+              <p class="hint">לחיצה על שורה מציגה את התוצאות של ${tab === 'workshop' ? 'הסדנה' : 'האירוע'} הזה בלבד.</p>
+              <table class="fb-table">
+                <thead><tr><th>${tab === 'workshop' ? 'סדנה' : 'אירוע'}</th><th>משובים</th><th>דירוג כללי</th><th>המלצה</th></tr></thead>
+                <tbody>${groups
+                  .map(
+                    (g) => `<tr data-fb-group="${esc(g.label)}" ${g.label ? '' : 'class="nolabel"'}>
+                      <td>${esc(g.label || 'ללא שם')}</td><td>${g.count}</td>
+                      <td class="${isBest(g) ? 'best' : ''}">${g.overall ?? '—'}${isBest(g) ? ' 🏆' : ''}</td>
+                      <td>${g.nps ?? '—'}</td></tr>`
+                  )
+                  .join('')}</tbody>
+              </table>
+            </section>`;
+          })()
+        : ''
+    }
+    ${
       shown.length
         ? `<section class="card fb-summary">
             <div class="fb-kpis">
@@ -4088,6 +4112,13 @@ async function renderFeedback() {
     }`;
 
   $('#fb-save-photos')?.addEventListener('click', savePhotosToPhone);
+  document.querySelectorAll('.fb-table tr[data-fb-group]:not(.nolabel)').forEach((tr) =>
+    tr.addEventListener('click', () => {
+      state.feedbackFilter = tr.dataset.fbGroup;
+      renderFeedback();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    })
+  );
   $('#fb-del-media')?.addEventListener('click', async () => {
     if (!confirm(`למחוק ${allPhotos.length} קבצים מהשרת? ודאו שכבר שמרתם אותם בטלפון. התשובות עצמן נשארות.`)) return;
     try {

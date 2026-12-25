@@ -82,3 +82,25 @@ export function summarize(kind, rows) {
   });
   return { count: rows.length, ratings, choices, nps: npsScore(answers.map((a) => a.nps)) };
 }
+
+// השוואה בין קבוצות (סדנה/אירוע לפי השם בקישור): מספר משובים, דירוג כללי, NPS. החדשה ראשונה.
+export function compareGroups(kind, rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = r.label || '';
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  }
+  return [...groups]
+    .map(([label, list]) => {
+      const s = summarize(kind, list);
+      return {
+        label,
+        count: list.length,
+        overall: s.ratings.find((x) => x.id === 'overall')?.avg ?? null,
+        nps: s.nps,
+        last: list.reduce((m, r) => (r.created_at > m ? r.created_at : m), ''),
+      };
+    })
+    .sort((a, b) => b.last.localeCompare(a.last));
+}

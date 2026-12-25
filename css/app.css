@@ -535,3 +535,14 @@ small.by { display: block; color: var(--muted); font-size: 11.5px; font-weight: 
 .fb-photos video { width: 100%; height: 100%; object-fit: cover; display: block; }
 .fb-play { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 24px; text-shadow: 0 1px 6px rgba(0,0,0,.6); }
 .fb-space { margin-top: 10px; }
+
+/* השוואה בין סדנאות/אירועים */
+.fb-compare { margin-bottom: 14px; }
+.fb-compare h2 { margin: 0 0 2px; }
+.fb-table { width: 100%; border-collapse: collapse; font-size: 14.5px; margin-top: 6px; }
+.fb-table th { text-align: right; font-size: 12.5px; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.fb-table td { padding: 9px 8px; border-bottom: 1px solid #f1ece5; }
+.fb-table th:not(:first-child), .fb-table td:not(:first-child) { text-align: center; white-space: nowrap; }
+.fb-table tbody tr:not(.nolabel) { cursor: pointer; }
+.fb-table tbody tr:not(.nolabel):hover { background: #faf7f3; }
+.fb-table td.best { font-weight: 800; color: var(--green); }
