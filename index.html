@@ -30,16 +30,18 @@
 <body>
   <header class="topnav">
     <a class="brand" href="#/"><img src="assets/logo.png" alt=""><span>PIZZA-BAR<small>הצעות מחיר</small></span></a>
-    <nav class="nav">
+    <nav class="nav" id="main-nav">
       <a href="#/" data-page="list">הצעות</a>
       <a href="#/orders" data-page="orders">הזמנות</a>
       <a href="#/finance" data-page="finance">כספים</a>
       <a href="#/settle" data-page="settle">קיזוזים</a>
       <a href="#/customers" data-page="customers">לקוחות</a>
+      <a href="#/feedback" data-page="feedback">משובים</a>
       <a href="#/landing" data-page="landing">דף נחיתה</a>
       <a href="#/settings" data-page="settings">הגדרות</a>
     </nav>
     <button class="btn ghost small" id="logout" hidden>יציאה</button>
+    <button class="menu-btn" id="menu-btn" type="button" aria-label="תפריט" aria-expanded="false" aria-controls="main-nav">☰</button>
   </header>
   <div id="mode-banner" class="mode-banner" hidden>
     מצב מקומי: הנתונים נשמרים בדפדפן זה בלבד. לשמירה בענן, גישה מכל מכשיר וכניסה מאובטחת – חברו את Supabase (ראו README).

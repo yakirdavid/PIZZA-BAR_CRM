@@ -476,3 +476,49 @@ small.by { display: block; color: var(--muted); font-size: 11.5px; font-weight: 
 .ntfy-row .field { flex: 1; min-width: 200px; }
 .notify-result { margin-top: 12px; background: #f3f0e8; border-radius: 10px; padding: 10px 14px; font-size: 14px; }
 .notify-result ul { margin: 6px 0; padding-right: 20px; line-height: 1.8; }
+
+/* משובים */
+.fb-tabs { display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap; }
+.fb-tabs button { font: inherit; font-size: 15px; border: 1px solid var(--line); background: #fff; border-radius: 22px; padding: 8px 16px; cursor: pointer; color: var(--muted); }
+.fb-tabs button.on { border-color: var(--green); color: var(--green); font-weight: 700; background: #f1f5f2; }
+.fb-send { margin-bottom: 14px; }
+.fb-send h2 { margin: 0 0 4px; }
+.fb-send-row { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; margin-bottom: 10px; }
+.fb-send-row:has(> :only-child) { grid-template-columns: 1fr; }
+.fb-send-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.fb-summary { margin-bottom: 14px; }
+.fb-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 8px; }
+.fb-kpis div { background: #faf8f5; border-radius: 10px; padding: 10px; text-align: center; }
+.fb-kpis b { display: block; font-size: 26px; color: var(--green); }
+.fb-kpis span { font-size: 12.5px; color: var(--muted); }
+.fb-row { display: grid; grid-template-columns: minmax(0, 1fr) 120px 34px; gap: 10px; align-items: center; padding: 4px 0; font-size: 14px; }
+.fb-row b { text-align: left; }
+.fb-bar { height: 8px; background: #eee8e1; border-radius: 4px; overflow: hidden; }
+.fb-bar i { display: block; height: 100%; background: var(--accent); border-radius: 4px; }
+.fb-list-title { margin: 18px 0 10px; }
+.fb-answer { margin-bottom: 10px; padding: 14px 16px; }
+.fb-answer-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.fb-answer-head .hint { margin: 2px 0 0; }
+.fb-answer-ratings { margin: 8px 0; }
+.fb-answer-ratings div { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; border-bottom: 1px solid #f4efe9; font-size: 14px; }
+.fb-stars { color: #f2a93b; letter-spacing: 1px; white-space: nowrap; }
+.fb-open { margin-top: 8px; }
+.fb-open span { font-size: 13px; color: var(--muted); }
+.fb-open p { margin: 2px 0 0; white-space: pre-wrap; }
+.pill.ok { display: inline-block; font-size: 11.5px; background: #e2f3e6; color: #1d6b35; border-radius: 10px; padding: 1px 8px; margin-inline-start: 6px; }
+@media (max-width: 640px) {
+  .fb-send-row { grid-template-columns: 1fr; }
+  .fb-row { grid-template-columns: minmax(0, 1fr) 70px 30px; }
+}
+
+/* תפריט בטלפון: ☰ בצד שמאל למעלה */
+.menu-btn { display: none; font: inherit; font-size: 24px; line-height: 1; width: 44px; height: 40px; border-radius: 10px; border: 1px solid rgba(255,255,255,.35); background: transparent; color: #fff; cursor: pointer; position: relative; flex: none; }
+.menu-btn[data-count]::after { content: ''; position: absolute; top: 6px; left: 6px; width: 9px; height: 9px; border-radius: 50%; background: #e0245e; }
+@media (max-width: 640px) {
+  .topnav { flex-wrap: nowrap; }
+  .topnav > .brand { margin-inline-end: auto; }
+  .menu-btn { display: inline-flex; align-items: center; justify-content: center; }
+  .nav { display: none; position: absolute; top: 100%; left: 0; right: 0; flex-direction: column; gap: 2px; background: var(--green); padding: 8px 12px 14px; box-shadow: 0 10px 24px rgba(0,0,0,.25); max-height: calc(100vh - 60px); overflow-y: auto; z-index: 40; }
+  body.menu-open .nav { display: flex; }
+  .nav a { padding: 12px 14px; font-size: 17px; border-radius: 10px; }
+}

@@ -1,5 +1,6 @@
 import { createStore, isCloud } from './store.js';
 import { parseRequest } from './parse-request.js';
+import { FEEDBACK, fillInstructor, summarize } from './feedback-questions.js';
 import { DEFAULT_SETTINGS, STATUSES, APPROVED_STATUSES, isApproved, clone, withDefaults } from './defaults.js';
 import { calcQuote, formatILS, formatGuests, formatDuration, fillTerms, pricingModeOf } from './pricing.js';
 import {
@@ -233,6 +234,8 @@ function updateFormsBadge() {
   if (!link) return;
   let badge = link.querySelector('.nav-badge');
   const n = pendingForms().length;
+  const menuBtn = $('#menu-btn');
+  if (menuBtn) n ? (menuBtn.dataset.count = n) : delete menuBtn.dataset.count;
   if (!n) return badge?.remove();
   if (!badge) {
     badge = document.createElement('span');
@@ -349,6 +352,7 @@ async function route() {
     if (page === 'customers') return renderCustomers();
     if (page === 'settings') return renderSettings();
     if (page === 'landing') return showLanding();
+    if (page === 'feedback') return renderFeedback();
     notFound();
   } catch (err) {
     console.error(err);
@@ -1601,6 +1605,7 @@ async function renderView(q) {
         <button class="btn deposit-btn" id="v-dep"></button>
         <button class="btn done-btn" id="v-done" title="האירוע עבר – סימון כ״אירוע בוצע״">✅ אירוע בוצע</button>
         <a class="btn ghost" href="#/finance/${q.id}" title="תחזית הוצאות ורווח מהאירוע">💰 רווח</a>
+        <button class="btn ghost" id="v-feedback" ${isApproved(q) && (q.status === 'done' || eventPassed(q)) ? '' : 'hidden'} title="שליחת שאלון משוב ללקוח">⭐ שאלון משוב</button>
         <button class="btn ghost danger" id="v-del">🗑</button>
       </div>
     </div>
@@ -1674,6 +1679,7 @@ async function renderView(q) {
     $('#v-order').innerHTML = orderLink(q) + formButtons(q);
     updateDepButton();
     renderDepositBox(q);
+    $('#v-feedback').hidden = !(isApproved(q) && (q.status === 'done' || eventPassed(q)));
     const hb = $('#history-box');
     if (hb) hb.innerHTML = historyHtml(q, statusLabel, 'הצעה');
     const cr = $('#v-cancel-reason');
@@ -1683,6 +1689,7 @@ async function renderView(q) {
     }
   };
   updateDepButton();
+  $('#v-feedback').addEventListener('click', () => sendEventFeedback(q));
   $('#v-done').addEventListener('click', async () => {
     await setStatus(q, 'done');
     refreshStatus();
@@ -3492,6 +3499,13 @@ async function renderSettings() {
         ${field('נוסח ההודעה לשליחת אישור מקדמה', 'whatsapp.depositMessage', s, { type: 'textarea', rows: 6, hint: 'משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הצעה} {מקדמה} {יתרה} {קישור}' })}`
       ),
       sec(
+        '⭐ שאלוני משוב',
+        `<p class="hint">שני שאלונים נפרדים: לסדנאות ולאירועים. התשובות מגיעות לדף "משובים".</p>
+        ${field('שם המדריך בסדנאות (מופיע בשאלות)', 'feedback.instructor', s)}
+        ${field('הודעה לשליחת שאלון אחרי אירוע', 'whatsapp.feedbackEventMessage', s, { type: 'textarea', rows: 5, hint: 'משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {קישור}' })}
+        ${field('הודעה לשליחת שאלון בסוף סדנה', 'whatsapp.feedbackWorkshopMessage', s, { type: 'textarea', rows: 5, hint: 'משתנים: {סדנה} {קישור}' })}`
+      ),
+      sec(
         '🧾 אישור קבלת מקדמה',
         `<p class="hint">המסמך מופק כשמשנים סטטוס של הצעה ל"התקבלה מקדמה".</p>
         <div class="grid">
@@ -3799,6 +3813,220 @@ function renderSetPassword() {
 
 // ---------- אתחול ----------
 // מסך כשהשרת לא זמין – במקום להיתקע או להציג "סיסמה שגויה"
+// ---------- משובים: שאלוני סדנאות ואירועים (נפרדים) ----------
+function feedbackLink(kind, { ref = '', label = '' } = {}) {
+  const u = new URL('feedback.html', location.href.split('#')[0]);
+  u.searchParams.set('k', kind);
+  u.searchParams.set('o', state.store.ownerId || '');
+  if (ref) u.searchParams.set('r', ref);
+  if (label) u.searchParams.set('l', label);
+  if (kind === 'workshop' && state.settings.feedback?.instructor) u.searchParams.set('n', state.settings.feedback.instructor);
+  return u.href;
+}
+const feedbackReady = () => state.store.mode === 'cloud' && state.store.feedbackSupported && state.store.ownerId;
+const eventFeedbackLabel = (q) => [eventTypeLabel(q), eventDateShort(q)].filter(Boolean).join(' · ');
+
+function sendEventFeedback(q) {
+  if (!feedbackReady()) return toast('שאלוני משוב עובדים עם Supabase בלבד', 'error');
+  const link = feedbackLink('event', { ref: q.id, label: eventFeedbackLabel(q) });
+  const msg = (state.settings.whatsapp?.feedbackEventMessage || '{קישור}')
+    .replaceAll('{שם_לקוח}', q.customer?.name || '')
+    .replaceAll('{סוג_אירוע}', eventTypeLabel(q))
+    .replaceAll('{תאריך_אירוע}', eventDateShort(q) || '')
+    .replaceAll('{קישור}', link);
+  return openWaDialog({ title: `⭐ שאלון משוב – ${q.customer?.name || ''}`, customer: q.customer, makePdf: null, message: () => msg });
+}
+
+const starsText = (n) => (n ? '★'.repeat(n) + '☆'.repeat(5 - n) : '—');
+
+async function renderFeedback() {
+  const tab = (state.feedbackTab ||= 'workshop');
+  $('#main').innerHTML = `
+    <div class="page-head"><h1>משובים</h1></div>
+    <div class="fb-tabs" id="fb-tabs">
+      ${Object.entries(FEEDBACK)
+        .map(([k, d]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${d.icon} ${d.name} <span class="fb-count" data-count="${k}"></span></button>`)
+        .join('')}
+    </div>
+    <div id="fb-body"><div class="loading">טוען משובים…</div></div>`;
+  $('#fb-tabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tab]');
+    if (!b || b.dataset.tab === state.feedbackTab) return;
+    state.feedbackTab = b.dataset.tab;
+    state.feedbackFilter = '';
+    renderFeedback();
+  });
+  if (state.store.mode !== 'cloud') {
+    $('#fb-body').innerHTML = '<div class="empty"><p>שאלוני משוב עובדים רק עם Supabase.</p></div>';
+    return;
+  }
+  let rows;
+  try {
+    rows = state.feedbackRows = await state.store.listFeedback();
+  } catch (err) {
+    $('#fb-body').innerHTML =
+      err.code === 'no-table'
+        ? '<div class="empty"><p>כדי לקבל משובים צריך להריץ פעם אחת את הקובץ <b>supabase-feedback.sql</b> ב-Supabase (SQL Editor). ההסבר ב-README.</p></div>'
+        : `<div class="empty"><p>⚠️ ${esc(err.message)}</p></div>`;
+    return;
+  }
+  for (const k of Object.keys(FEEDBACK)) {
+    const n = rows.filter((r) => r.kind === k).length;
+    const el = $(`[data-count="${k}"]`);
+    if (el) el.textContent = n ? `(${n})` : '';
+  }
+  const def = FEEDBACK[tab];
+  const mine = rows.filter((r) => r.kind === tab);
+  const labels = [...new Set(mine.map((r) => r.label).filter(Boolean))];
+  const filter = labels.includes(state.feedbackFilter) ? state.feedbackFilter : '';
+  const shown = filter ? mine.filter((r) => r.label === filter) : mine;
+  const sum = summarize(tab, shown);
+  const instructor = state.settings.feedback?.instructor || '';
+  const qText = (t) => esc(fillInstructor(t, instructor));
+  const overall = sum.ratings.find((r) => r.id === 'overall');
+  const events = sortQuotes(state.quotes.filter((q) => isApproved(q)), 'eventDesc');
+
+  const sendCard =
+    tab === 'workshop'
+      ? `<section class="card fb-send">
+          <h2>📤 שליחת שאלון למשתתפי סדנה</h2>
+          <p class="hint">יוצרים קישור לסדנה ושולחים לקבוצת המשתתפים בוואטסאפ (או מדביקים בחוברת המתכונים).</p>
+          <div class="fb-send-row">
+            <label class="field"><span>שם הסדנה</span><input id="fbw-name" placeholder="למשל: סדנת פיצה נפוליטנית"></label>
+            <label class="field"><span>תאריך</span><input id="fbw-date" type="date" value="${today()}"></label>
+          </div>
+          <div class="fb-send-actions">
+            <button class="btn primary wa-main" id="fbw-wa">💬 שליחה בוואטסאפ</button>
+            <button class="btn ghost" id="fbw-copy">📋 העתקת הקישור</button>
+          </div>
+        </section>`
+      : `<section class="card fb-send">
+          <h2>📤 שליחת שאלון ללקוח אחרי אירוע</h2>
+          <p class="hint">בוחרים אירוע ושולחים ללקוח בוואטסאפ. אפשר גם מכפתור "⭐ שאלון משוב" במסך ההצעה, אחרי האירוע.</p>
+          <div class="fb-send-row">
+            <label class="field"><span>אירוע</span><select id="fbe-quote">${
+              events.length
+                ? events
+                    .map((q) => `<option value="${q.id}">${esc(`${q.number} · ${q.customer?.name || ''} · ${eventDateShort(q) || 'ללא תאריך'}`)}</option>`)
+                    .join('')
+                : '<option value="">אין אירועים מאושרים</option>'
+            }</select></label>
+          </div>
+          <div class="fb-send-actions"><button class="btn primary wa-main" id="fbe-wa" ${events.length ? '' : 'disabled'}>💬 שליחה ללקוח בוואטסאפ</button></div>
+        </section>`;
+
+  const bar = (v, max) => `<span class="fb-bar"><i style="width:${max ? Math.round((v / max) * 100) : 0}%"></i></span>`;
+  const answerList = shown
+    .map((r) => {
+      const a = r.data || {};
+      const opens = def.open.filter((o) => a.open?.[o.id]);
+      const q = tab === 'event' && r.ref ? state.quotes.find((x) => x.id === r.ref) : null;
+      return `<article class="card fb-answer">
+        <div class="fb-answer-head">
+          <div><b>${esc(a.name || 'אנונימי')}</b>${a.phone ? ` · <a href="tel:${esc(normPhone(a.phone))}" dir="ltr">${esc(a.phone)}</a>` : ''}
+            ${a.publish ? '<span class="pill ok">אפשר לפרסם</span>' : ''}
+            <div class="hint">${esc(new Date(r.created_at).toLocaleString('he-IL', { dateStyle: 'short', timeStyle: 'short' }))}${r.label ? ` · ${esc(r.label)}` : ''}${
+              q ? ` · <a href="#/view/${q.id}">הצעה ${esc(q.number)}</a>` : ''
+            }</div></div>
+          <button class="icon danger" data-fb-del="${r.id}" title="מחיקה">🗑</button>
+        </div>
+        <div class="fb-answer-ratings">
+          ${def.ratings
+            .filter((x) => a.ratings?.[x.id])
+            .map((x) => `<div><span>${qText(x.q)}</span><b class="fb-stars">${starsText(a.ratings[x.id])}</b></div>`)
+            .join('')}
+          ${Number.isInteger(a.nps) ? `<div><span>המלצה לחברים (0–10)</span><b>${a.nps}</b></div>` : ''}
+          ${def.choices
+            .filter((x) => a.choices?.[x.id])
+            .map((x) => `<div><span>${qText(x.q)}</span><b>${esc(a.choices[x.id])}</b></div>`)
+            .join('')}
+        </div>
+        ${opens.map((o) => `<div class="fb-open"><span>${qText(o.q)}</span><p>${esc(a.open[o.id])}</p></div>`).join('')}
+      </article>`;
+    })
+    .join('');
+
+  $('#fb-body').innerHTML = `
+    ${sendCard}
+    ${
+      labels.length > 1
+        ? `<div class="toolbar"><select id="fb-filter"><option value="">כל ה${def.name}</option>${labels
+            .map((l) => `<option ${l === filter ? 'selected' : ''}>${esc(l)}</option>`)
+            .join('')}</select></div>`
+        : ''
+    }
+    ${
+      shown.length
+        ? `<section class="card fb-summary">
+            <div class="fb-kpis">
+              <div><b>${sum.count}</b><span>משובים</span></div>
+              <div><b>${overall.avg ?? '—'}</b><span>דירוג כללי (מתוך 5)</span></div>
+              <div><b>${sum.nps ?? '—'}</b><span>מדד המלצה (NPS)</span></div>
+            </div>
+            <h3>ממוצע לכל שאלה</h3>
+            ${sum.ratings
+              .filter((x) => x.count)
+              .map((x) => `<div class="fb-row"><span>${qText(x.q)}</span>${bar(x.avg, 5)}<b>${x.avg}</b></div>`)
+              .join('')}
+            ${sum.choices
+              .filter((c) => c.total)
+              .map(
+                (c) => `<h3>${qText(c.q)}</h3>${Object.entries(c.counts)
+                  .map(([o, n]) => `<div class="fb-row"><span>${esc(o)}</span>${bar(n, c.total)}<b>${n}</b></div>`)
+                  .join('')}`
+              )
+              .join('')}
+            <p class="hint">מדד המלצה: אחוז הממליצים (9–10) פחות אחוז המסתייגים (0–6). מעל 50 – מצוין.</p>
+          </section>
+          <h2 class="fb-list-title">התשובות</h2>
+          ${answerList}`
+        : `<div class="empty"><p>עדיין אין משובים על ${def.name === 'סדנאות' ? 'סדנאות' : 'אירועים'}. שלחו את השאלון מהריבוע למעלה.</p></div>`
+    }`;
+
+  $('#fb-filter')?.addEventListener('change', (e) => {
+    state.feedbackFilter = e.target.value;
+    renderFeedback();
+  });
+  $('#fb-body').addEventListener('click', async (e) => {
+    const del = e.target.closest('[data-fb-del]');
+    if (!del) return;
+    if (!confirm('למחוק את המשוב הזה? לא ניתן לבטל.')) return;
+    try {
+      await state.store.deleteFeedback(Number(del.dataset.fbDel));
+      toast('המשוב נמחק');
+      renderFeedback();
+    } catch (err) {
+      toast('המחיקה נכשלה: ' + err.message, 'error');
+    }
+  });
+  const workshopLink = () => {
+    const name = $('#fbw-name').value.trim();
+    if (!name) {
+      toast('יש להזין את שם הסדנה', 'error');
+      $('#fbw-name').focus();
+      return null;
+    }
+    const d = $('#fbw-date').value;
+    const label = [name, d ? d.split('-').reverse().join('.') : ''].filter(Boolean).join(' · ');
+    return { label, link: feedbackLink('workshop', { label }) };
+  };
+  $('#fbw-copy')?.addEventListener('click', () => {
+    const w = workshopLink();
+    if (!w) return;
+    navigator.clipboard?.writeText(w.link).then(() => toast('הקישור הועתק'), () => prompt('העתיקו את הקישור:', w.link));
+  });
+  $('#fbw-wa')?.addEventListener('click', () => {
+    const w = workshopLink();
+    if (!w) return;
+    const msg = (state.settings.whatsapp?.feedbackWorkshopMessage || '{קישור}').replaceAll('{סדנה}', w.label.split(' · ')[0]).replaceAll('{קישור}', w.link);
+    openWaDialog({ title: '⭐ שאלון משוב לסדנה', customer: {}, makePdf: null, message: () => msg });
+  });
+  $('#fbe-wa')?.addEventListener('click', () => {
+    const q = state.quotes.find((x) => x.id === $('#fbe-quote').value);
+    if (q) sendEventFeedback(q);
+  });
+}
+
 // ---------- צוות: משתמשים נוספים שעובדים על אותם נתונים ----------
 // מי מחובר – ליד כפתור היציאה, כדי שכל שותף יראה עם איזה משתמש הוא עובד
 function showSignedIn(user) {
@@ -3918,7 +4146,28 @@ function renderServerDown(err) {
     </div>`;
 }
 
+// תפריט בטלפון: כפתור ☰ בצד שמאל למעלה פותח וסוגר את התפריט
+function setupMobileMenu() {
+  const btn = $('#menu-btn');
+  if (!btn) return;
+  const setOpen = (open) => {
+    document.body.classList.toggle('menu-open', open);
+    btn.setAttribute('aria-expanded', String(open));
+    btn.textContent = open ? '✕' : '☰';
+  };
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setOpen(!document.body.classList.contains('menu-open'));
+  });
+  $('#main-nav').addEventListener('click', (e) => e.target.closest('a') && setOpen(false));
+  document.addEventListener('click', (e) => {
+    if (document.body.classList.contains('menu-open') && !e.target.closest('#main-nav, #menu-btn')) setOpen(false);
+  });
+  window.addEventListener('hashchange', () => setOpen(false));
+}
+
 async function start() {
+  setupMobileMenu();
   $('#app-version').textContent = `גרסה ${window.APP_VERSION || 'dev'}`;
   busy(true, 'טוען...');
   try {

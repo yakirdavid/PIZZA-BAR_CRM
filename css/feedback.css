@@ -1,0 +1,26 @@
+/* שאלון משוב – בנוסף לעיצוב הבסיס של form.css */
+.intro { margin: 0 0 14px; color: var(--muted); }
+.card h2 small { font-weight: 400; font-size: 13px; color: var(--muted); }
+.fb-q { display: block; padding: 10px 0; border-bottom: 1px solid #f1ece5; }
+.fb-q:last-child { border-bottom: 0; }
+.fb-label { display: block; font-weight: 600; margin-bottom: 6px; }
+.fb-q .req { color: var(--err); }
+.fb-q.missing { background: #fdecea; border-radius: 10px; padding: 10px; }
+.fb-q.missing .fb-label::after { content: ' – חובה לדרג'; color: var(--err); font-weight: 400; font-size: 13px; }
+.stars { display: flex; gap: 4px; direction: rtl; }
+.stars button { font-size: 32px; line-height: 1; background: none; border: 0; padding: 2px; color: #d9d2c8; cursor: pointer; }
+.stars button.on { color: #f2a93b; }
+.nps { display: grid; grid-template-columns: repeat(11, 1fr); gap: 4px; direction: ltr; }
+.nps button { font: inherit; font-weight: 700; padding: 8px 0; border: 1px solid var(--line); border-radius: 8px; background: #fff; cursor: pointer; }
+.nps button.on { background: var(--green); color: #fff; border-color: var(--green); }
+.nps-scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-top: 4px; direction: ltr; }
+.nps-scale span:first-child { order: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 20px; padding: 7px 14px; cursor: pointer; }
+.chip.on { background: #fdf6f1; border-color: var(--accent); color: var(--accent-dark); font-weight: 700; }
+textarea, input:not([type=checkbox]) { width: 100%; font: inherit; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff; }
+.check { display: flex; align-items: center; gap: 8px; padding-top: 10px; font-size: 14.5px; }
+.check input { width: 20px; height: 20px; }
+.bar .btn { width: 100%; }
+.big { font-size: 40px; margin: 6px 0 0; }
+@media (max-width: 380px) { .nps button { padding: 7px 0; font-size: 14px; } }

@@ -149,6 +149,8 @@ export const DEFAULT_SETTINGS = {
   ],
   // התראה בוואטסאפ לבעל העסק כשלקוח שולח טופס מנות (CallMeBot – ראו README)
   notify: { phone: '', apikey: '', ntfyTopic: '', appUrl: '' },
+  // שאלוני משוב (סדנאות ואירועים)
+  feedback: { instructor: 'יקיר' },
   // הודעת וואטסאפ – משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הצעה} {סכום} {קישור}
   whatsapp: {
     message:
@@ -162,6 +164,12 @@ export const DEFAULT_SETTINGS = {
     // הודעה לשליחת אישור קבלת המקדמה. משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הצעה} {מקדמה} {יתרה} {קישור}
     depositMessage:
       'שלום {שם_לקוח} 👋\nתודה! קיבלנו את המקדמה בסך {מקדמה} ל{סוג_אירוע} ({תאריך_אירוע}), והתאריך שמור לכם.\nמצורף אישור קבלת המקדמה:\n{קישור}\n\nכשבוע לפני האירוע ניצור איתכם קשר לבחירת המנות 🍕',
+    // שאלון משוב אחרי אירוע. משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {קישור}
+    feedbackEventMessage:
+      'שלום {שם_לקוח} 👋\nתודה שבחרתם ב-PIZZA-BAR בטאבון! 🍕\nנשמח מאוד לשמוע איך היה – שאלון קצר של דקה:\n{קישור}\n\nתודה רבה!',
+    // שאלון משוב בסוף סדנה (לקבוצת המשתתפים). משתנים: {סדנה} {קישור}
+    feedbackWorkshopMessage:
+      'תודה שהשתתפתם ב{סדנה}! 🍕🔥\nנשמח לשמוע מה חשבתם – שאלון קצר של דקה (אפשר בלי שם):\n{קישור}\n\nתודה ונתראה בטאבון!',
   },
   menu: {
     starters: [
@@ -203,7 +211,7 @@ export function withDefaults(saved) {
   const d = clone(DEFAULT_SETTINGS);
   if (!saved) return d;
   const out = { ...d, ...saved };
-  for (const k of ['numbering', 'business', 'images', 'ageGroups', 'extension', 'deposit', 'cancellation', 'pasta', 'internal', 'menu', 'quoteDefaults', 'whatsapp', 'notify', 'expenses']) {
+  for (const k of ['numbering', 'business', 'images', 'ageGroups', 'extension', 'deposit', 'cancellation', 'pasta', 'internal', 'menu', 'quoteDefaults', 'whatsapp', 'notify', 'expenses', 'feedback']) {
     out[k] = { ...d[k], ...(saved[k] || {}) };
   }
   if ((saved.schema || 1) < 2) {

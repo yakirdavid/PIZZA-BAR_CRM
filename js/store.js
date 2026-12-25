@@ -503,6 +503,29 @@ class SupabaseStore {
       .upsert({ token, user_id: this.ownerId, quote_id: quoteId, data }, { onConflict: 'token' });
     if (error) throw this._formsError(error);
   }
+  // ---------- שאלוני משוב (ראו supabase-feedback.sql) ----------
+  feedbackSupported = true;
+  async listFeedback() {
+    const out = [];
+    for (let from = 0; ; from += 1000) {
+      const { data, error } = await this.sb
+        .from('pb_feedback')
+        .select('id,created_at,kind,ref,label,data')
+        .order('created_at', { ascending: false })
+        .range(from, from + 999);
+      if (error) {
+        if (/pb_feedback|PGRST205|42P01/.test(`${error.code} ${error.message}`)) throw storeError('no-table', error.message);
+        throw new Error(error.message);
+      }
+      out.push(...data);
+      if (data.length < 1000) return out;
+    }
+  }
+  async deleteFeedback(id) {
+    const { data, error } = await this.sb.from('pb_feedback').delete().eq('id', id).select('id');
+    if (error) throw new Error(error.message);
+    if (!data?.length) throw storeError('not-deleted', 'המחיקה נחסמה במסד הנתונים');
+  }
   // התראת בדיקה – באותה דרך כמו טופס אמיתי (ראו pb_notify ב-supabase-forms.sql)
   async testNotify() {
     const { data, error } = await this.sb.rpc('pb_test_notify');
