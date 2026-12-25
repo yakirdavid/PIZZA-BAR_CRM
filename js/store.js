@@ -503,6 +503,20 @@ class SupabaseStore {
       .upsert({ token, user_id: this.ownerId, quote_id: quoteId, data }, { onConflict: 'token' });
     if (error) throw this._formsError(error);
   }
+  // התראת בדיקה – באותה דרך כמו טופס אמיתי (ראו pb_notify ב-supabase-forms.sql)
+  async testNotify() {
+    const { data, error } = await this.sb.rpc('pb_test_notify');
+    if (error) {
+      if (/pb_test_notify|PGRST202|42883/.test(`${error.code} ${error.message}`)) throw storeError('no-notify', error.message);
+      throw new Error(error.message);
+    }
+    return data || {};
+  }
+  async notifyResult(ids) {
+    const { data, error } = await this.sb.rpc('pb_notify_result', { ids });
+    if (error) throw new Error(error.message);
+    return data || [];
+  }
   async markFormLoaded(token) {
     const { error } = await this.sb.from('pb_forms').update({ loaded_at: new Date().toISOString() }).eq('token', token);
     if (error) throw this._formsError(error);

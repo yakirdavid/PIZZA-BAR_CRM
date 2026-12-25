@@ -1,10 +1,10 @@
--- PIZZA-BAR | טופס בחירת מנות ללקוח + התראה בוואטסאפ
+-- PIZZA-BAR | טופס בחירת מנות ללקוח + התראות (וואטסאפ / ntfy)
 -- להריץ פעם אחת: Supabase → SQL Editor → New query → להדביק → Run
 -- (בטוח להריץ שוב – למשל אחרי עדכון גרסה)
 --
 -- הלקוח פותח קישור עם קוד אקראי (token). הוא יכול רק לקרוא את הטופס שלו ולשלוח בחירה –
 -- דרך שתי פונקציות בלבד. אין לו גישה לטבלה עצמה או לשום נתון אחר.
--- כשמתקבלת בחירה נשלחת התראה בוואטסאפ לבעל העסק (דרך CallMeBot, אם הוגדר במסך ההגדרות).
+-- כשמתקבלת בחירה נשלחת התראה לבעל העסק: וואטסאפ (CallMeBot) ו/או התראת Push לטלפון (ntfy), לפי מסך ההגדרות.
 
 create extension if not exists pg_net;
 
@@ -23,12 +23,19 @@ create index if not exists pb_forms_quote on public.pb_forms (user_id, quote_id)
 
 alter table public.pb_forms enable row level security;
 
--- המערכת (משתמש מחובר): גישה מלאה רק לטפסים שלו
+-- המערכת (משתמש מחובר): גישה מלאה רק לטפסים שלו (ובצוות – לטפסים של בעל החשבון, ראו supabase-team.sql)
 drop policy if exists "own forms" on public.pb_forms;
-create policy "own forms" on public.pb_forms
-  for all to authenticated
-  using (user_id = auth.uid())
-  with check (user_id = auth.uid());
+do $$
+begin
+  if to_regprocedure('public.pb_owner()') is not null then
+    execute 'create policy "own forms" on public.pb_forms for all to authenticated
+             using (user_id = (select public.pb_owner())) with check (user_id = (select public.pb_owner()))';
+  else
+    execute 'create policy "own forms" on public.pb_forms for all to authenticated
+             using (user_id = auth.uid()) with check (user_id = auth.uid())';
+  end if;
+end;
+$$;
 
 revoke all on public.pb_forms from anon;
 grant select, insert, update, delete on public.pb_forms to authenticated;
@@ -50,6 +57,62 @@ as $$
   where f.token = form_token;
 $$;
 
+-- שליחת התראה לבעל העסק לפי מה שהוגדר במסך ההגדרות. מחזיר את מספרי הבקשות (לבדיקת התוצאה).
+-- וואטסאפ: CallMeBot (טלפון + מפתח). Push לטלפון: ntfy (שם ערוץ). כשל בהתראה לא עוצר כלום.
+create or replace function public.pb_notify(owner uuid, msg text)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  notify jsonb;
+  phone text;
+  topic text;
+  out jsonb := '{}'::jsonb;
+  rid bigint;
+begin
+  select d.data -> 'notify' into notify
+    from public.pb_docs d
+    where d.user_id = owner and d.kind = 'settings' and d.id = 'main';
+  phone := regexp_replace(coalesce(notify ->> 'phone', ''), '\D', '', 'g');
+  if phone like '0%' then
+    phone := '972' || substr(phone, 2);
+  end if;
+  if phone <> '' and coalesce(notify ->> 'apikey', '') <> '' then
+    begin
+      rid := net.http_get(
+        url := 'https://api.callmebot.com/whatsapp.php',
+        params := jsonb_build_object('phone', phone, 'text', msg, 'apikey', trim(notify ->> 'apikey'))
+      );
+      out := out || jsonb_build_object('whatsapp', rid);
+    exception when others then
+      out := out || jsonb_build_object('whatsapp_error', sqlerrm);
+    end;
+  end if;
+  topic := trim(coalesce(notify ->> 'ntfyTopic', ''));
+  if topic <> '' then
+    begin
+      rid := net.http_post(
+        url := 'https://ntfy.sh',
+        body := jsonb_build_object(
+          'topic', topic,
+          'title', 'PIZZA-BAR',
+          'message', msg,
+          'tags', jsonb_build_array('pizza'),
+          'priority', 4,
+          'click', coalesce(nullif(notify ->> 'appUrl', ''), 'https://ntfy.sh')
+        )
+      );
+      out := out || jsonb_build_object('ntfy', rid);
+    exception when others then
+      out := out || jsonb_build_object('ntfy_error', sqlerrm);
+    end;
+  end if;
+  return out;
+end;
+$$;
+
 -- הלקוח: שליחת הבחירה. מותר לעדכן עד שבעל העסק טוען אותה להזמנה.
 create or replace function public.pb_submit_form(form_token text, choice jsonb)
 returns text
@@ -59,9 +122,6 @@ set search_path = public
 as $$
 declare
   f public.pb_forms;
-  s jsonb;
-  notify jsonb;
-  phone text;
   msg text;
   first_time boolean;
 begin
@@ -93,32 +153,62 @@ begin
         submitted_at = now()
     where token = form_token;
 
-  -- התראה בוואטסאפ לבעל העסק (CallMeBot). כשל בהתראה לא מבטל את השמירה.
+  -- התראה לבעל העסק (וואטסאפ / ntfy). כשל בהתראה לא מבטל את השמירה.
   begin
-    select d.data -> 'notify' into notify
-      from public.pb_docs d
-      where d.user_id = f.user_id and d.kind = 'settings' and d.id = 'main';
-    phone := regexp_replace(coalesce(notify ->> 'phone', ''), '\D', '', 'g');
-    if phone like '0%' then
-      phone := '972' || substr(phone, 2);
-    end if;
-    if phone <> '' and coalesce(notify ->> 'apikey', '') <> '' then
-      msg := case when first_time then '🍕 התקבלה בחירת מנות' else '🍕 עודכנה בחירת מנות' end
-        || ' – ' || coalesce(f.data ->> 'name', '')
-        || ', הצעה ' || coalesce(f.data ->> 'number', '')
-        || coalesce(' (' || nullif(f.data ->> 'date', '') || ')', '')
-        || '. פתחו את המערכת ← הזמנות כדי לטעון אותה להזמנה.';
-      perform net.http_get(
-        url := 'https://api.callmebot.com/whatsapp.php',
-        params := jsonb_build_object('phone', phone, 'text', msg, 'apikey', notify ->> 'apikey')
-      );
-    end if;
+    msg := case when first_time then '🍕 התקבלה בחירת מנות' else '🍕 עודכנה בחירת מנות' end
+      || ' – ' || coalesce(f.data ->> 'name', '')
+      || ', הצעה ' || coalesce(f.data ->> 'number', '')
+      || coalesce(' (' || nullif(f.data ->> 'date', '') || ')', '')
+      || '. פתחו את המערכת ← הזמנות כדי לטעון אותה להזמנה.';
+    perform public.pb_notify(f.user_id, msg);
   exception when others then
     null;
   end;
   return 'ok';
 end;
 $$;
+
+-- בדיקה ממסך ההגדרות: שולחת התראת בדיקה באותה דרך בדיוק כמו טופס אמיתי
+create or replace function public.pb_test_notify()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  owner uuid;
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  if to_regprocedure('public.pb_owner()') is not null then
+    execute 'select public.pb_owner()' into owner;
+  else
+    owner := auth.uid();
+  end if;
+  return public.pb_notify(owner, '✅ בדיקה: התראות ממערכת PIZZA-BAR מוגדרות ועובדות');
+end;
+$$;
+
+-- התוצאה של בקשות ההתראה (מה ענה שירות וואטסאפ / ntfy)
+create or replace function public.pb_notify_result(ids bigint[])
+returns jsonb
+language sql
+security definer
+set search_path = public
+as $$
+  select coalesce(jsonb_agg(jsonb_build_object(
+    'id', r.id, 'status', r.status_code, 'error', r.error_msg, 'content', left(r.content, 300)
+  )), '[]'::jsonb)
+  from net._http_response r
+  where r.id = any(ids) and auth.uid() is not null;
+$$;
+
+revoke all on function public.pb_notify(uuid, text) from public;
+revoke all on function public.pb_test_notify() from public;
+revoke all on function public.pb_notify_result(bigint[]) from public;
+grant execute on function public.pb_test_notify() to authenticated;
+grant execute on function public.pb_notify_result(bigint[]) to authenticated;
 
 revoke all on function public.pb_get_form(text) from public;
 revoke all on function public.pb_submit_form(text, jsonb) from public;

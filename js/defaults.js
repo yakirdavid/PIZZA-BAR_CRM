@@ -148,7 +148,7 @@ export const DEFAULT_SETTINGS = {
     { name: 'מגשי הגשה חד פעמיים', category: 'ציוד', unit: 'חבילה', qty: 0.05, per: 'guest', dish: '', price: 15 },
   ],
   // התראה בוואטסאפ לבעל העסק כשלקוח שולח טופס מנות (CallMeBot – ראו README)
-  notify: { phone: '', apikey: '' },
+  notify: { phone: '', apikey: '', ntfyTopic: '', appUrl: '' },
   // הודעת וואטסאפ – משתנים: {שם_לקוח} {סוג_אירוע} {תאריך_אירוע} {מספר_הצעה} {סכום} {קישור}
   whatsapp: {
     message:

@@ -223,7 +223,43 @@ async function loadForms() {
   } catch (err) {
     state.formsError = err.code === 'no-forms' ? 'no-table' : err.message;
   }
+  updateFormsBadge();
 }
+
+// טפסים שהלקוח מילא ועוד לא נטענו להזמנה – מספר על "הזמנות" בתפריט
+const pendingForms = () => (state.forms || []).filter((f) => f.submitted_at && !f.loaded_at);
+function updateFormsBadge() {
+  const link = document.querySelector('.nav a[data-page="orders"]');
+  if (!link) return;
+  let badge = link.querySelector('.nav-badge');
+  const n = pendingForms().length;
+  if (!n) return badge?.remove();
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'nav-badge';
+    link.append(badge);
+  }
+  badge.textContent = n;
+  link.title = `${n} לקוחות בחרו מנות וממתינים לטעינה להזמנה`;
+}
+
+// כשהמערכת פתוחה: בודקים כל דקה אם לקוח שלח טופס מנות, ומקפיצים הודעה
+setInterval(async () => {
+  if (document.visibilityState !== 'visible' || !state.settings || state.store?.mode !== 'cloud' || !state.store.formsSupported) return;
+  const seen = new Set(pendingForms().map((f) => `${f.token}:${f.submitted_at}`));
+  try {
+    state.forms = await state.store.listForms();
+  } catch {
+    return;
+  }
+  updateFormsBadge();
+  const fresh = pendingForms().filter((f) => !seen.has(`${f.token}:${f.submitted_at}`));
+  for (const f of fresh) {
+    const q = state.quotes.find((x) => x.id === f.quote_id);
+    toast(`🍕 ${q?.customer?.name || 'לקוח'} בחר/ה מנות (הצעה ${q?.number ?? ''}) – בהזמנות אפשר לטעון את הבחירה`);
+  }
+  if (fresh.length && location.hash.startsWith('#/orders') && !state.dirty && !$('.modal-back')) route();
+}, 60000);
 
 // הזמנה מקושרת להצעה (אחת לכל הצעה)
 const orderOf = (q) => state.orders.find((o) => o.quoteId === q?.id) || null;
@@ -2391,14 +2427,50 @@ async function loadFromForm(q) {
 }
 
 // הודעת בדיקה ישירות מהדפדפן ל-CallMeBot (התשובה עצמה לא קריאה – בודקים בוואטסאפ)
-function sendNotifyTest(n) {
-  let phone = normPhone(n?.phone);
-  if (phone.startsWith('0')) phone = '972' + phone.slice(1);
-  if (!phone || !String(n?.apikey || '').trim()) return toast('יש למלא טלפון ומפתח CallMeBot', 'error');
-  const text = encodeURIComponent('✅ בדיקה: התראות ממערכת PIZZA-BAR מוגדרות');
-  fetch(`https://api.callmebot.com/whatsapp.php?phone=${phone}&text=${text}&apikey=${encodeURIComponent(n.apikey.trim())}`, { mode: 'no-cors' })
-    .then(() => toast('הבקשה נשלחה – בדקו שהגיעה הודעה בוואטסאפ (לפעמים לוקח דקה). אל תשכחו "שמירת הגדרות".'))
-    .catch((err) => toast('השליחה נכשלה: ' + err.message, 'error'));
+// שומרת את ההגדרות ושולחת התראת בדיקה דרך השרת – בדיוק כמו כשלקוח שולח טופס – ומציגה מה ענו השירותים
+async function sendNotifyTest(s) {
+  const n = s.notify || {};
+  const hasWa = normPhone(n.phone) && String(n.apikey || '').trim();
+  const hasNtfy = String(n.ntfyTopic || '').trim();
+  if (!hasWa && !hasNtfy) return toast('יש להגדיר לפחות דרך אחת: שם ערוץ ntfy, או טלפון ומפתח CallMeBot', 'error');
+  const box = $('#notify-result');
+  const show = (html) => {
+    box.hidden = false;
+    box.innerHTML = html;
+  };
+  if (state.store.mode !== 'cloud' || !state.store.testNotify) return show('ℹ️ התראות עובדות רק עם Supabase (לא במצב מקומי).');
+  busy(true, 'שומר ושולח בדיקה...');
+  try {
+    s.notify = { ...n, appUrl: location.origin + location.pathname + '#/orders' };
+    await state.store.saveSettings(s);
+    state.settings = withDefaults(s);
+    state.dirty = false;
+    const ids = await state.store.testNotify();
+    const want = Object.values(ids).filter((v) => typeof v === 'number');
+    let results = [];
+    for (let i = 0; i < 6 && results.length < want.length; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      results = await state.store.notifyResult(want);
+    }
+    const line = (label, id, err) => {
+      if (err) return `<li>❌ ${label}: ${esc(err)}</li>`;
+      if (id == null) return '';
+      const r = results.find((x) => x.id === id);
+      if (!r) return `<li>⏳ ${label}: נשלח, ממתין לתשובה מהשירות (לפעמים לוקח דקה)</li>`;
+      const ok = r.status >= 200 && r.status < 300 && !/invalid|error|not\s+allowed|blocked/i.test(r.content || '');
+      return `<li>${ok ? '✅' : '❌'} ${label}: ${ok ? 'נשלח' : 'נכשל'} <small dir="ltr">(${esc(String(r.status ?? ''))} ${esc(r.error || (r.content || '').slice(0, 140))})</small></li>`;
+    };
+    show(`<b>תוצאת הבדיקה:</b><ul>
+      ${line('התראה לטלפון (ntfy)', ids.ntfy, ids.ntfy_error)}
+      ${line('וואטסאפ (CallMeBot)', ids.whatsapp, ids.whatsapp_error)}
+    </ul><small>אם כתוב "נשלח" ולא הגיעה התראה: ב-ntfy בודקים ששם הערוץ זהה ושיש לאפליקציה הרשאת התראות; ב-CallMeBot – שהמפתח והטלפון נכונים.</small>`);
+  } catch (err) {
+    if (err.code === 'no-notify')
+      show('⚠️ צריך לעדכן את מסד הנתונים: להריץ פעם אחת את הקובץ <b>supabase-forms.sql</b> המעודכן ב-Supabase (SQL Editor), ואז לנסות שוב.');
+    else show(`❌ הבדיקה נכשלה: ${esc(err.message)}`);
+  } finally {
+    busy(false);
+  }
 }
 
 // ---------- כספים: הוצאות ורווח לפי אירוע ----------
@@ -3431,18 +3503,32 @@ async function renderSettings() {
         </div>`
       ),
       sec(
-        '🔔 התראה בוואטסאפ כשלקוח ממלא טופס מנות',
-        `<p class="hint">כשלקוח שולח את טופס בחירת המנות, נשלחת אליך הודעת וואטסאפ דרך השירות החינמי CallMeBot. הגדרה חד-פעמית:</p>
+        '🔔 התראה כשלקוח ממלא טופס מנות',
+        `<p class="hint">כשלקוח שולח את טופס בחירת המנות, מגיעה אליך התראה. אפשר לבחור אחת משתי הדרכים, או את שתיהן.</p>
+        <h3>📱 התראה לטלפון (מומלץ – הכי פשוט)</h3>
+        <ol class="hint steps-list">
+          <li>מתקינים את האפליקציה החינמית <b>ntfy</b>: <a href="https://apps.apple.com/app/ntfy/id1625396347" target="_blank" rel="noopener">אייפון</a> · <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener">אנדרואיד</a>. לא צריך הרשמה.</li>
+          <li>לוחצים כאן "יצירת שם ערוץ", ואז "העתקה".</li>
+          <li>באפליקציה לוחצים <b>+</b> (Subscribe to topic), מדביקים את שם הערוץ ולוחצים Subscribe. מאשרים לאפליקציה לשלוח התראות.</li>
+          <li>לוחצים למטה "שליחת התראת בדיקה".</li>
+        </ol>
+        <div class="ntfy-row">
+          ${field('שם הערוץ ב-ntfy', 'notify.ntfyTopic', s, { dir: 'ltr', placeholder: 'pizzabar-…' })}
+          <button type="button" class="btn small ghost" data-act="ntfy-gen">🎲 יצירת שם ערוץ</button>
+          <button type="button" class="btn small ghost" data-act="ntfy-copy">📋 העתקה</button>
+        </div>
+        <p class="hint">שם הערוץ הוא כמו סיסמה: כל מי שיודע אותו יכול לקבל את ההתראות. לכן הוא אקראי וארוך.</p>
+        <h3>💬 הודעת וואטסאפ (CallMeBot)</h3>
         <ol class="hint steps-list">
           <li>פותחים בטלפון את <a href="https://www.callmebot.com/blog/free-api-whatsapp-messages/" target="_blank" rel="noopener">דף ההוראות של CallMeBot</a>, ושולחים בוואטסאפ את ההודעה שמופיעה שם למספר שלהם.</li>
-          <li>מקבלים מהם בוואטסאפ מפתח (apikey) – מעתיקים אותו לכאן, יחד עם מספר הטלפון שלך, ושומרים.</li>
-          <li>לוחצים "שליחת הודעת בדיקה" ומוודאים שהגיעה הודעה.</li>
+          <li>מקבלים מהם בוואטסאפ מפתח (apikey) ומעתיקים אותו לכאן, יחד עם מספר הטלפון שלך.</li>
         </ol>
         <div class="grid">
           ${field('הטלפון שלך לקבלת התראות', 'notify.phone', s, { type: 'tel', dir: 'ltr', placeholder: '050-1234567' })}
           ${field('מפתח CallMeBot (apikey)', 'notify.apikey', s, { dir: 'ltr', placeholder: '123456' })}
         </div>
-        <button type="button" class="btn small ghost" data-act="notify-test">📨 שליחת הודעת בדיקה</button>`
+        <button type="button" class="btn primary" data-act="notify-test">📨 שמירה ושליחת התראת בדיקה</button>
+        <div id="notify-result" class="notify-result" hidden></div>`
       ),
       sec(
         'ברירות מחדל להצעה חדשה',
@@ -3549,7 +3635,17 @@ async function renderSettings() {
     else if (b.dataset.act === 'add-addon')
       s.addons.push({ id: 'a' + Date.now().toString(36), name: '', category: '', price: 0, unit: 'qty' });
     else if (b.dataset.act === 'add-feature') s.features.push({ title: '', text: '' });
-    else if (b.dataset.act === 'notify-test') return sendNotifyTest(s.notify);
+    else if (b.dataset.act === 'notify-test') return sendNotifyTest(s);
+    else if (b.dataset.act === 'ntfy-copy') {
+      const t = s.notify?.ntfyTopic?.trim();
+      if (!t) return toast('קודם יוצרים שם ערוץ', 'error');
+      navigator.clipboard?.writeText(t).then(() => toast('שם הערוץ הועתק – מדביקים אותו באפליקציית ntfy'), () => toast(t));
+      return;
+    } else if (b.dataset.act === 'ntfy-gen') {
+      if (s.notify?.ntfyTopic && !confirm('להחליף את שם הערוץ? יהיה צריך להירשם מחדש באפליקציה.')) return;
+      const rnd = Array.from(crypto.getRandomValues(new Uint8Array(10)), (x) => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join('');
+      s.notify = { ...s.notify, ntfyTopic: `pizzabar-${rnd}` };
+    }
     else if (b.dataset.act === 'add-staff') s.expenses.staff.push({ name: '', count: 1, rate: 0, type: 'hour' });
     else if (b.dataset.delStaff) s.expenses.staff.splice(+b.dataset.delStaff, 1);
     else if (b.dataset.act === 'add-other') (s.expenses.other ??= []).push({ name: '', amount: 0, per: 'event' });
@@ -3565,6 +3661,7 @@ async function renderSettings() {
   $('#set-save').addEventListener('click', async () => {
     busy(true, 'שומר...');
     try {
+      s.notify = { ...s.notify, appUrl: location.origin + location.pathname + '#/orders' };
       await state.store.saveSettings(s);
       state.settings = withDefaults(s);
       state.dirty = false;
